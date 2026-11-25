@@ -7,26 +7,32 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, pool
 from alembic import context
 
-# ── Fix Python path so "models.py" at project root can be imported ────────────
-# This adds D:\ai\proj\Market--Team-2\ to sys.path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# ── Add project root to Python path ──────────────────────────────────────────
+# Allows "from models import Base" and "from database import Base" to work
+PROJECT_ROOT = str(Path(__file__).resolve().parents[1])
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 # ── Load .env file ────────────────────────────────────────────────────────────
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+load_dotenv(Path(PROJECT_ROOT) / ".env")
 
 # ── Alembic config ────────────────────────────────────────────────────────────
 config = context.config
 
-# ── Logging ───────────────────────────────────────────────────────────────────
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# ── Import Base from YOUR models.py (root level) ──────────────────────────────
-from models import Base          # ✅ works now because of sys.path fix above
+# ── Import Base from root-level models.py ────────────────────────────────────
+# Root models.py defines ALL tables using database.Base:
+#   Module 1: User, Watchlist, ResearchHistory
+#   Module 2: Company, StockPrice, FinancialStatement
+#   Module 3: ResearchTask, AgentResult, SourceDocument, ResearchReport
+import models  # registers all models into database.Base  # noqa: F401
+from database import Base
 
-target_metadata = Base.metadata  # ✅ set ONCE, never overwritten
+target_metadata = Base.metadata  # ← captures ALL tables
 
-# ── Offline migrations ────────────────────────────────────────────────────────
+# ── Offline mode ──────────────────────────────────────────────────────────────
 def run_migrations_offline() -> None:
     url = os.getenv("DATABASE_URL")
     context.configure(
@@ -38,14 +44,12 @@ def run_migrations_offline() -> None:
     with context.begin_transaction():
         context.run_migrations()
 
-# ── Online migrations ─────────────────────────────────────────────────────────
+# ── Online mode ───────────────────────────────────────────────────────────────
 def run_migrations_online() -> None:
     db_url = os.getenv("DATABASE_URL")
 
     if not db_url:
-        raise ValueError(
-            "DATABASE_URL not found. Check your .env file at the project root."
-        )
+        raise ValueError("DATABASE_URL not set. Check your .env file.")
 
     connectable = create_engine(db_url, poolclass=pool.NullPool)
 
@@ -57,7 +61,7 @@ def run_migrations_online() -> None:
         with context.begin_transaction():
             context.run_migrations()
 
-# ── Run ───────────────────────────────────────────────────────────────────────
+# ── Entry point ───────────────────────────────────────────────────────────────
 if context.is_offline_mode():
     run_migrations_offline()
 else:
