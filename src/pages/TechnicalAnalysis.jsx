@@ -1,6 +1,5 @@
 
 import { useState } from "react";
-
 import { useLocation, useNavigate } from "react-router-dom";
 
 import {
@@ -21,7 +20,6 @@ function TechnicalAnalysis() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  // Receive Module 2 data
   const stockFromModule2 = location.state?.stock;
   const historicalDataFromModule2 = location.state?.historicalData;
   const dataSourceFromModule2 = location.state?.dataSource;
@@ -56,20 +54,17 @@ function TechnicalAnalysis() {
     setAnalysis(null);
 
     try {
-      // Prepare API request
       const requestBody = {
         symbol: stockSymbol,
         outputsize: "compact"
       };
 
-      // Send Module 2 historical data when available
       if (
         historicalDataFromModule2 &&
         historicalDataFromModule2.length > 0 &&
         stockFromModule2?.symbol === stockSymbol
       ) {
         requestBody.historical_data = historicalDataFromModule2;
-
         requestBody.data_source =
           dataSourceFromModule2 || "Module 2 Stock Research";
       }
@@ -95,10 +90,8 @@ function TechnicalAnalysis() {
       }
 
       setAnalysis(result);
-
     } catch (err) {
       setError(err.message || "Something went wrong.");
-
     } finally {
       setLoading(false);
     }
@@ -108,364 +101,472 @@ function TechnicalAnalysis() {
   const summary = analysis?.summary;
 
   const formatNumber = (value) => {
-    if (value === null || value === undefined) {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) {
       return "N/A";
     }
 
     return Number(value).toFixed(2);
   };
 
+  const getConditionClass = (condition) => {
+    const value = String(condition || "").toLowerCase();
+
+    if (value.includes("bullish")) return "condition-bullish";
+    if (value.includes("bearish")) return "condition-bearish";
+
+    return "condition-neutral";
+  };
+
   return (
     <div className="technical-page">
-
-      {/* Page Header */}
-      <div className="technical-header">
-        <div>
-          <h1>Technical Analysis</h1>
-
-          <p>
-            Analyze historical stock prices, indicators and market conditions.
-          </p>
-        </div>
-
+      <header className="technical-topbar">
         <button
+          className="technical-back"
           type="button"
           onClick={() => navigate("/stock-research")}
         >
-          Back to Stock Research
+          ← Stock Research
         </button>
-      </div>
 
-      {/* Module 2 Stock Information */}
-      {stockFromModule2 && (
-        <div className="technical-card">
-          <h3>Selected Stock from Module 2</h3>
-
-          <p>
-            <strong>Company:</strong> {stockFromModule2.name}
-          </p>
-
-          <p>
-            <strong>Symbol:</strong> {stockFromModule2.symbol}
-          </p>
-
-          <p>
-            <strong>Data Source:</strong>{" "}
-            {dataSourceFromModule2 || "Module 2 Stock Research"}
-          </p>
-
-          <p>
-            <strong>Historical Records Received:</strong>{" "}
-            {historicalDataFromModule2?.length || 0}
-          </p>
+        <div className="technical-brand">
+          <span className="technical-brand-mark">M</span>
+          <span>Market Research AI</span>
         </div>
-      )}
 
-      {/* Stock Search */}
-      <form className="technical-search" onSubmit={handleAnalyze}>
-        <input
-          type="text"
-          value={symbol}
-          onChange={(event) => setSymbol(event.target.value)}
-          placeholder="Enter stock symbol (e.g. IBM)"
-          maxLength={20}
-        />
+        <span className="technical-workspace-label">
+          Analytics Workspace
+        </span>
+      </header>
 
-        <button type="submit" disabled={loading}>
-          {loading ? "Analyzing..." : "Analyze Stock"}
-        </button>
-      </form>
-
-      {/* Error Message */}
-      {error && (
-        <div className="technical-error">
-          {error}
-        </div>
-      )}
-
-      {/* Loading Message */}
-      {loading && (
-        <div className="technical-loading">
-          Fetching stock data and calculating indicators...
-        </div>
-      )}
-
-      {/* Analysis Results */}
-      {analysis && summary && (
-        <>
-
-          {/* Stock Information */}
-          <div className="technical-stock-info">
-            <div>
-              <h2>{analysis.symbol}</h2>
-              <p>Data Source: {analysis.data_source}</p>
-            </div>
-
-            <div>
-              <span>Latest Closing Price</span>
-              <h2>{formatNumber(summary.latest_close)}</h2>
-            </div>
-
-            <div>
-              <span>Historical Records</span>
-              <h2>{analysis.record_count}</h2>
-            </div>
+      <main className="technical-main">
+        <section className="technical-hero">
+          <div>
+            <p className="technical-eyebrow">MODULE 4 · MARKET INTELLIGENCE</p>
+            <h1>Technical Analysis</h1>
+            <p>
+              Understand historical market behaviour through technical
+              indicators, price trends and volatility analysis.
+            </p>
           </div>
 
-          {/* Market Summary */}
-          <h2 className="technical-section-title">
-            Market Condition Summary
-          </h2>
+          <div className="technical-hero-icon">⌁</div>
+        </section>
 
-          <div className="technical-summary-grid">
+        {stockFromModule2 && (
+          <section className="technical-source-panel">
+            <div className="source-panel-icon">↗</div>
 
-            <div className="technical-card">
-              <span>Overall Condition</span>
-              <h3>{summary.overall_condition}</h3>
-            </div>
-
-            <div className="technical-card">
-              <span>Historical Trend</span>
-              <h3>{summary.historical_trend}</h3>
+            <div className="source-panel-content">
+              <span className="source-panel-label">
+                MODULE 2 DATA INTEGRATION
+              </span>
+              <h3>{stockFromModule2.name}</h3>
               <p>
-                {formatNumber(summary.price_change_percentage)}%
+                Symbol: <strong>{stockFromModule2.symbol}</strong>
+                <span className="source-dot">•</span>
+                Source: <strong>
+                  {dataSourceFromModule2 || "Module 2 Stock Research"}
+                </strong>
+                <span className="source-dot">•</span>
+                Records received: <strong>
+                  {historicalDataFromModule2?.length || 0}
+                </strong>
               </p>
             </div>
 
-            <div className="technical-card">
-              <span>Bullish Signals</span>
-              <h3>{summary.bullish_signals}</h3>
+            <span className="source-connected">Data transferred</span>
+          </section>
+        )}
+
+        <section className="technical-search-panel">
+          <div>
+            <p className="technical-eyebrow">ANALYSIS INPUT</p>
+            <h2>Analyze a Stock</h2>
+            <p>Enter a valid stock symbol to calculate technical indicators.</p>
+          </div>
+
+          <form className="technical-search" onSubmit={handleAnalyze}>
+            <div className="technical-input-wrap">
+              <span>⌕</span>
+              <input
+                type="text"
+                value={symbol}
+                onChange={(event) => setSymbol(event.target.value)}
+                placeholder="Enter stock symbol (e.g. IBM)"
+                maxLength={20}
+                aria-label="Stock symbol"
+              />
             </div>
 
-            <div className="technical-card">
-              <span>Bearish Signals</span>
-              <h3>{summary.bearish_signals}</h3>
+            <button type="submit" disabled={loading}>
+              {loading ? "Analyzing..." : "Analyze Stock"}
+              {!loading && <span> →</span>}
+            </button>
+          </form>
+
+          <div className="technical-hint">
+            Example symbols: IBM, INFY, AAPL, TCS
+          </div>
+
+          {error && (
+            <div className="technical-error">
+              <span>!</span>
+              {error}
             </div>
+          )}
+        </section>
 
-            <div className="technical-card">
-              <span>Historical Volatility</span>
-              <h3>
-                {formatNumber(summary.historical_volatility)}%
-              </h3>
-              <p>Annualized 20-day volatility</p>
+        {loading && (
+          <section className="technical-loading-panel">
+            <div className="technical-spinner" />
+            <h3>Analyzing market data...</h3>
+            <p>
+              Fetching historical prices and calculating technical indicators.
+              Please wait.
+            </p>
+          </section>
+        )}
+
+        {analysis && summary && (
+          <>
+            <section className="technical-result-heading">
+              <div>
+                <p className="technical-eyebrow">ANALYSIS RESULTS</p>
+                <h2>{analysis.symbol} Market Overview</h2>
+                <p>Technical analysis generated from historical market data.</p>
+              </div>
+
+              <span className="technical-record-badge">
+                {analysis.record_count} records analyzed
+              </span>
+            </section>
+
+            <section className="technical-stock-overview">
+              <div className="overview-item">
+                <span>Stock Symbol</span>
+                <strong className="overview-symbol">{analysis.symbol}</strong>
+                <small>Selected company</small>
+              </div>
+
+              <div className="overview-item">
+                <span>Latest Closing Price</span>
+                <strong>{formatNumber(summary.latest_close)}</strong>
+                <small>Latest available close</small>
+              </div>
+
+              <div className="overview-item">
+                <span>Data Source</span>
+                <strong className="overview-source">
+                  {analysis.data_source || "Not specified"}
+                </strong>
+                <small>Historical data provider</small>
+              </div>
+            </section>
+
+            <section className="technical-results-section">
+              <div className="technical-section-heading">
+                <div>
+                  <p className="technical-eyebrow">MARKET SNAPSHOT</p>
+                  <h2>Market Condition Summary</h2>
+                </div>
+              </div>
+
+              <div className="technical-summary-grid">
+                <div className="technical-metric-card condition-card">
+                  <span>Overall Condition</span>
+                  <strong className={getConditionClass(summary.overall_condition)}>
+                    {summary.overall_condition || "N/A"}
+                  </strong>
+                  <small>Based on technical signals</small>
+                </div>
+
+                <div className="technical-metric-card">
+                  <span>Historical Trend</span>
+                  <strong>{summary.historical_trend || "N/A"}</strong>
+                  <small>
+                    Price change: {formatNumber(summary.price_change_percentage)}%
+                  </small>
+                </div>
+
+                <div className="technical-metric-card bullish-card">
+                  <span>Bullish Signals</span>
+                  <strong>{summary.bullish_signals ?? "N/A"}</strong>
+                  <small>Positive indicator signals</small>
+                </div>
+
+                <div className="technical-metric-card bearish-card">
+                  <span>Bearish Signals</span>
+                  <strong>{summary.bearish_signals ?? "N/A"}</strong>
+                  <small>Negative indicator signals</small>
+                </div>
+
+                <div className="technical-metric-card">
+                  <span>Historical Volatility</span>
+                  <strong>
+                    {formatNumber(summary.historical_volatility)}%
+                  </strong>
+                  <small>Annualized 20-day volatility</small>
+                </div>
+              </div>
+            </section>
+
+            <section className="technical-results-section technical-condition-panel">
+              <div className="technical-section-heading">
+                <div>
+                  <p className="technical-eyebrow">INDICATOR INTERPRETATION</p>
+                  <h2>Technical Conditions</h2>
+                </div>
+                <span className="technical-info-icon">i</span>
+              </div>
+
+              {summary.conditions?.length > 0 ? (
+                <ul className="technical-condition-list">
+                  {summary.conditions.map((condition, index) => (
+                    <li key={index}>
+                      <span className="condition-bullet">✓</span>
+                      {condition}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="technical-muted">
+                  No individual technical conditions are available.
+                </p>
+              )}
+
+              {summary.trend_description && (
+                <div className="technical-description-item">
+                  <strong>Trend interpretation</strong>
+                  <p>{summary.trend_description}</p>
+                </div>
+              )}
+
+              {summary.volatility_description && (
+                <div className="technical-description-item">
+                  <strong>Volatility interpretation</strong>
+                  <p>{summary.volatility_description}</p>
+                </div>
+              )}
+            </section>
+
+            <section className="technical-results-section">
+              <div className="technical-section-heading">
+                <div>
+                  <p className="technical-eyebrow">PRICE INDICATORS</p>
+                  <h2>Price and Moving Averages</h2>
+                  <p>
+                    Compare closing prices with SMA 5, SMA 20, SMA 50,
+                    EMA 12 and EMA 26.
+                  </p>
+                </div>
+              </div>
+
+              <div className="technical-chart-card">
+                <ResponsiveContainer width="100%" height={350}>
+                  <LineChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e9edf5" />
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fontSize: 11, fill: "#8290a5" }}
+                      minTickGap={30}
+                    />
+                    <YAxis
+                      domain={["auto", "auto"]}
+                      tick={{ fontSize: 11, fill: "#8290a5" }}
+                    />
+                    <Tooltip />
+                    <Legend />
+
+                    <Line
+                      type="monotone"
+                      dataKey="close"
+                      name="Closing Price"
+                      stroke="#4266d5"
+                      strokeWidth={2.5}
+                      dot={false}
+                      connectNulls
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="SMA_5"
+                      name="SMA 5"
+                      stroke="#16a36a"
+                      dot={false}
+                      connectNulls
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="SMA_20"
+                      name="SMA 20"
+                      stroke="#e9a23b"
+                      dot={false}
+                      connectNulls
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="SMA_50"
+                      name="SMA 50"
+                      stroke="#dc5b5b"
+                      dot={false}
+                      connectNulls
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="EMA_12"
+                      name="EMA 12"
+                      stroke="#8b5bd5"
+                      dot={false}
+                      connectNulls
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="EMA_26"
+                      name="EMA 26"
+                      stroke="#1597a8"
+                      dot={false}
+                      connectNulls
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            <section className="technical-results-section">
+              <div className="technical-section-heading">
+                <div>
+                  <p className="technical-eyebrow">MOMENTUM INDICATOR</p>
+                  <h2>Relative Strength Index (RSI)</h2>
+                  <p>
+                    RSI above 70 indicates overbought conditions.
+                    RSI below 30 indicates oversold conditions.
+                  </p>
+                </div>
+              </div>
+
+              <div className="technical-chart-card">
+                <ResponsiveContainer width="100%" height={280}>
+                  <LineChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e9edf5" />
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fontSize: 11, fill: "#8290a5" }}
+                    />
+                    <YAxis
+                      domain={[0, 100]}
+                      tick={{ fontSize: 11, fill: "#8290a5" }}
+                    />
+                    <Tooltip />
+                    <Legend />
+
+                    <ReferenceLine
+                      y={70}
+                      stroke="#dc5b5b"
+                      strokeDasharray="5 5"
+                      label="Overbought 70"
+                    />
+                    <ReferenceLine
+                      y={30}
+                      stroke="#16a36a"
+                      strokeDasharray="5 5"
+                      label="Oversold 30"
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="RSI_14"
+                      name="RSI 14"
+                      stroke="#8054cc"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            <section className="technical-results-section">
+              <div className="technical-section-heading">
+                <div>
+                  <p className="technical-eyebrow">TREND & MOMENTUM</p>
+                  <h2>MACD Indicator</h2>
+                  <p>Compare the MACD line, signal line and histogram.</p>
+                </div>
+              </div>
+
+              <div className="technical-chart-card">
+                <ResponsiveContainer width="100%" height={280}>
+                  <LineChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e9edf5" />
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fontSize: 11, fill: "#8290a5" }}
+                    />
+                    <YAxis
+                      domain={["auto", "auto"]}
+                      tick={{ fontSize: 11, fill: "#8290a5" }}
+                    />
+                    <Tooltip />
+                    <Legend />
+                    <ReferenceLine y={0} stroke="#8290a5" />
+
+                    <Line
+                      type="monotone"
+                      dataKey="MACD"
+                      name="MACD"
+                      stroke="#4266d5"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="MACD_Signal"
+                      name="Signal Line"
+                      stroke="#e9a23b"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="MACD_Histogram"
+                      name="MACD Histogram"
+                      stroke="#16a36a"
+                      dot={false}
+                      connectNulls
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            <div className="technical-disclaimer">
+              <strong>Research note</strong>
+              <p>
+                Technical indicators describe historical price behaviour.
+                They do not predict future prices or guarantee investment
+                outcomes. This analysis is intended for research and
+                educational purposes.
+              </p>
             </div>
+          </>
+        )}
 
-          </div>
-
-          {/* Technical Conditions */}
-          <div className="technical-card technical-description">
-            <h3>Technical Conditions</h3>
-
-            {summary.conditions?.length > 0 ? (
-              <ul>
-                {summary.conditions.map((condition, index) => (
-                  <li key={index}>{condition}</li>
-                ))}
-              </ul>
-            ) : (
-              <p>No technical conditions available.</p>
-            )}
-
-            <p>{summary.trend_description}</p>
-            <p>{summary.volatility_description}</p>
-          </div>
-
-          {/* Moving Average Chart */}
-          <h2 className="technical-section-title">
-            Price and Moving Averages
-          </h2>
-
-          <div className="technical-card technical-chart-card">
-            <p className="technical-chart-description">
-              Closing price compared with SMA 5, SMA 20, SMA 50,
-              EMA 12 and EMA 26.
+        {!analysis && !loading && (
+          <section className="technical-empty-state">
+            <div className="technical-empty-icon">⌁</div>
+            <h2>Your analysis will appear here</h2>
+            <p>
+              Enter a stock symbol and select Analyze Stock to view market
+              conditions, technical indicators and interactive charts.
             </p>
+          </section>
+        )}
 
-            <ResponsiveContainer width="100%" height={350}>
-              <LineChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" />
-
-                <XAxis
-                  dataKey="date"
-                  tick={{ fontSize: 11 }}
-                  minTickGap={30}
-                />
-
-                <YAxis domain={["auto", "auto"]} />
-
-                <Tooltip />
-                <Legend />
-
-                <Line
-                  type="monotone"
-                  dataKey="close"
-                  name="Closing Price"
-                  stroke="#2563eb"
-                  dot={false}
-                  connectNulls
-                />
-
-                <Line
-                  type="monotone"
-                  dataKey="SMA_5"
-                  name="SMA 5"
-                  stroke="#16a34a"
-                  dot={false}
-                  connectNulls
-                />
-
-                <Line
-                  type="monotone"
-                  dataKey="SMA_20"
-                  name="SMA 20"
-                  stroke="#f59e0b"
-                  dot={false}
-                  connectNulls
-                />
-
-                <Line
-                  type="monotone"
-                  dataKey="SMA_50"
-                  name="SMA 50"
-                  stroke="#dc2626"
-                  dot={false}
-                  connectNulls
-                />
-
-                <Line
-                  type="monotone"
-                  dataKey="EMA_12"
-                  name="EMA 12"
-                  stroke="#9333ea"
-                  dot={false}
-                  connectNulls
-                />
-
-                <Line
-                  type="monotone"
-                  dataKey="EMA_26"
-                  name="EMA 26"
-                  stroke="#0891b2"
-                  dot={false}
-                  connectNulls
-                />
-
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-
-          {/* RSI Chart */}
-          <h2 className="technical-section-title">
-            Relative Strength Index (RSI)
-          </h2>
-
-          <div className="technical-card technical-chart-card">
-            <p className="technical-chart-description">
-              RSI above 70 indicates overbought conditions.
-              RSI below 30 indicates oversold conditions.
-            </p>
-
-            <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" />
-
-                <XAxis
-                  dataKey="date"
-                  tick={{ fontSize: 11 }}
-                />
-
-                <YAxis domain={[0, 100]} />
-
-                <Tooltip />
-                <Legend />
-
-                <ReferenceLine
-                  y={70}
-                  stroke="#dc2626"
-                  strokeDasharray="5 5"
-                  label="Overbought 70"
-                />
-
-                <ReferenceLine
-                  y={30}
-                  stroke="#16a34a"
-                  strokeDasharray="5 5"
-                  label="Oversold 30"
-                />
-
-                <Line
-                  type="monotone"
-                  dataKey="RSI_14"
-                  name="RSI 14"
-                  stroke="#7c3aed"
-                  dot={false}
-                  connectNulls
-                />
-
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-
-          {/* MACD Chart */}
-          <h2 className="technical-section-title">
-            MACD Indicator
-          </h2>
-
-          <div className="technical-card technical-chart-card">
-            <p className="technical-chart-description">
-              MACD line, signal line and histogram.
-            </p>
-
-            <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" />
-
-                <XAxis
-                  dataKey="date"
-                  tick={{ fontSize: 11 }}
-                />
-
-                <YAxis domain={["auto", "auto"]} />
-
-                <Tooltip />
-                <Legend />
-
-                <ReferenceLine y={0} stroke="#64748b" />
-
-                <Line
-                  type="monotone"
-                  dataKey="MACD"
-                  name="MACD"
-                  stroke="#2563eb"
-                  dot={false}
-                  connectNulls
-                />
-
-                <Line
-                  type="monotone"
-                  dataKey="MACD_Signal"
-                  name="Signal Line"
-                  stroke="#f59e0b"
-                  dot={false}
-                  connectNulls
-                />
-
-                <Line
-                  type="monotone"
-                  dataKey="MACD_Histogram"
-                  name="MACD Histogram"
-                  stroke="#16a34a"
-                  dot={false}
-                  connectNulls
-                />
-
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-
-        </>
-      )}
-
+        <footer className="technical-footer">
+          Market Research AI · Technical Analysis Workspace
+        </footer>
+      </main>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import "./StockResearch.css";
 
 function StockResearch() {
   const navigate = useNavigate();
@@ -87,9 +88,7 @@ function StockResearch() {
           const latestDate = new Date("2026-11-16");
           const startDate = new Date(latestDate);
 
-          startDate.setMonth(
-            startDate.getMonth() - periodMonths[period]
-          );
+          startDate.setMonth(startDate.getMonth() - periodMonths[period]);
 
           return recordDate >= startDate && recordDate <= latestDate;
         })
@@ -162,9 +161,7 @@ function StockResearch() {
     { label: "OHLC consistency", passed: !hasInvalidOHLC }
   ];
 
-  const allValid = validationChecks.every(
-    (check) => check.passed
-  );
+  const allValid = validationChecks.every((check) => check.passed);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -191,8 +188,6 @@ function StockResearch() {
     }
   };
 
-  // MODULE 4: SEND MODULE 2 DATA TO TECHNICAL ANALYSIS AGENT
-
   const handleTechnicalAnalysis = () => {
     if (!selectedStock) {
       setError("Please select a stock first.");
@@ -218,7 +213,7 @@ function StockResearch() {
     navigate("/technical-analysis", {
       state: {
         stock: selectedStock,
-        historicalData: historicalData,
+        historicalData,
         dataSource: "Module 2 Stock Research"
       }
     });
@@ -226,219 +221,331 @@ function StockResearch() {
 
   return (
     <div className="stock-research">
+      <header className="research-topbar">
+        <button
+          className="research-back"
+          onClick={() => navigate("/dashboard")}
+        >
+          ← Dashboard
+        </button>
 
-      <button
-        type="button"
-        onClick={() => navigate("/dashboard")}
-      >
-        ← Back to Dashboard
-      </button>
+        <div className="research-brand">
+          <span className="brand-mark">M</span>
+          <span>Market Research AI</span>
+        </div>
 
-      <h1>Stock Research</h1>
+        <span className="workspace-label">Research Workspace</span>
+      </header>
 
-      <p>Search companies and explore stock market information.</p>
-
-      <form onSubmit={handleSearch}>
-        <input
-          type="text"
-          placeholder="Enter company name or ticker (e.g. INFY)"
-          value={searchTerm}
-          onChange={(e) => {
-            setSearchTerm(e.target.value);
-            setError("");
-            setSelectedStock(null);
-          }}
-        />
-
-        <button type="submit">Search</button>
-      </form>
-
-      {error && <p style={{ color: "red" }}>{error}</p>}
-
-      {selectedStock && (
-        <>
-          <div className="stock-details">
-            <h2>{selectedStock.name}</h2>
-            <h3>{selectedStock.symbol}</h3>
-
-            <p><strong>Description:</strong> {selectedStock.description}</p>
-            <p><strong>Exchange:</strong> {selectedStock.exchange}</p>
-            <p><strong>Currency:</strong> {selectedStock.currency}</p>
-            <p><strong>Sector:</strong> {selectedStock.sector}</p>
-            <p><strong>Industry:</strong> {selectedStock.industry}</p>
-
-            <h2>{selectedStock.currency} {selectedStock.price}</h2>
-            <p>Illustrative sample price - not live market data.</p>
+      <main className="research-main">
+        <section className="research-heading">
+          <div>
+            <p className="eyebrow">MARKET INTELLIGENCE</p>
+            <h1>Stock Research</h1>
+            <p className="heading-description">
+              Explore company information, historical prices and financial data.
+            </p>
           </div>
 
-          <div className="historical-prices">
-            <h2>Historical Stock Prices</h2>
+          <div className="heading-icon">⌕</div>
+        </section>
 
-            {selectedStock.symbol !== "INFY" && (
-              <p>
-                Historical sample data is currently available only for
-                Infosys. Data for other companies will be displayed
-                after API integration.
-              </p>
-            )}
+        <section className="search-panel">
+          <div className="section-heading">
+            <div>
+              <h2>Find a company</h2>
+              <p>Search using a company name or stock symbol.</p>
+            </div>
+            <span className="search-tag">STOCK EXPLORER</span>
+          </div>
 
-            <label>Select Period: </label>
+          <form className="stock-search-form" onSubmit={handleSearch}>
+            <div className="search-input-wrap">
+              <span className="search-symbol">⌕</span>
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Try INFY, TCS, Apple..."
+                aria-label="Company name or stock symbol"
+              />
+            </div>
 
-            <select
-              value={period}
-              onChange={(e) => setPeriod(e.target.value)}
-            >
-              <option value="1 Month">1 Month</option>
-              <option value="3 Months">3 Months</option>
-              <option value="6 Months">6 Months</option>
-              <option value="1 Year">1 Year</option>
-            </select>
+            <button type="submit" className="search-button">
+              Search Company <span>→</span>
+            </button>
+          </form>
 
-            <p>Selected period: {period}</p>
-            <h3>OHLCV Data</h3>
+          {error && <div className="research-error">{error}</div>}
 
-            {filteredPrices.length > 0 && (
-              <table border="1" cellPadding="10">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Open</th>
-                    <th>High</th>
-                    <th>Low</th>
-                    <th>Close</th>
-                    <th>Volume</th>
-                  </tr>
-                </thead>
+          <div className="popular-stocks">
+            <span>POPULAR:</span>
+            {stocks.map((stock) => (
+              <button
+                key={stock.symbol}
+                type="button"
+                onClick={() => {
+                  setSearchTerm(stock.symbol);
+                  setSelectedStock(stock);
+                  setError("");
+                }}
+              >
+                {stock.symbol}
+              </button>
+            ))}
+          </div>
+        </section>
 
-                <tbody>
-                  {filteredPrices.map((item) => (
-                    <tr key={item.date}>
-                      <td>{item.date}</td>
-                      <td>{item.open}</td>
-                      <td>{item.high}</td>
-                      <td>{item.low}</td>
-                      <td>{item.close}</td>
-                      <td>{item.volume}</td>
-                    </tr>
+        {selectedStock && (
+          <>
+            <section className="company-overview">
+              <div className="company-main">
+                <div className="company-avatar">
+                  {selectedStock.symbol.slice(0, 1)}
+                </div>
+
+                <div>
+                  <div className="company-title-row">
+                    <h2>{selectedStock.name}</h2>
+                    <span className="company-symbol">
+                      {selectedStock.symbol}
+                    </span>
+                  </div>
+                  <p>{selectedStock.description}</p>
+                </div>
+              </div>
+
+              <div className="company-price">
+                <span>Sample Reference Price</span>
+                <strong>
+                  {selectedStock.currency === "INR" ? "₹" : "$"}
+                  {selectedStock.price}
+                </strong>
+                <small>{selectedStock.exchange} · {selectedStock.currency}</small>
+              </div>
+
+              <div className="company-details">
+                <div>
+                  <span>Sector</span>
+                  <strong>{selectedStock.sector}</strong>
+                </div>
+                <div>
+                  <span>Industry</span>
+                  <strong>{selectedStock.industry}</strong>
+                </div>
+                <div>
+                  <span>Exchange</span>
+                  <strong>{selectedStock.exchange}</strong>
+                </div>
+              </div>
+            </section>
+
+            <section className="research-section">
+              <div className="section-heading section-heading-responsive">
+                <div>
+                  <p className="eyebrow">PRICE HISTORY</p>
+                  <h2>Historical Market Data</h2>
+                  <p>Review available historical trading records.</p>
+                </div>
+
+                <select
+                  className="period-select"
+                  value={period}
+                  onChange={(e) => setPeriod(e.target.value)}
+                  aria-label="Select historical data period"
+                >
+                  {Object.keys(periodMonths).map((item) => (
+                    <option key={item} value={item}>{item}</option>
                   ))}
-                </tbody>
-              </table>
-            )}
+                </select>
+              </div>
 
-            {selectedStock.symbol === "INFY" &&
-              filteredPrices.length === 0 && (
-                <p>No historical records available for this period.</p>
+              {filteredPrices.length > 0 ? (
+                <div className="table-scroll">
+                  <table className="research-table">
+                    <thead>
+                      <tr>
+                        <th>Trading Date</th>
+                        <th>Open</th>
+                        <th>High</th>
+                        <th>Low</th>
+                        <th>Close</th>
+                        <th>Volume</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredPrices.map((item) => (
+                        <tr key={item.date}>
+                          <td>{item.date}</td>
+                          <td>{item.open}</td>
+                          <td>{item.high}</td>
+                          <td>{item.low}</td>
+                          <td className="close-value">{item.close}</td>
+                          <td>{item.volume}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="empty-data">
+                  <span>▤</span>
+                  <h3>No historical sample data available</h3>
+                  <p>
+                    Historical sample records are currently available only
+                    for INFY.
+                  </p>
+                </div>
               )}
 
-            <p>Illustrative sample data, not actual market prices.</p>
-          </div>
+              <div className="table-footer">
+                <span>{filteredPrices.length} records available</span>
+                <span>Source: Illustrative Module 2 sample data</span>
+              </div>
 
-          {/* MODULE 4 BUTTON */}
+              <div className="analysis-action">
+                <div>
+                  <h3>Ready to analyze this stock?</h3>
+                  <p>
+                    Use technical indicators and trend analysis to explore
+                    historical market behaviour.
+                  </p>
+                </div>
 
-          <div className="technical-analysis-link">
-            <h2>Technical Analysis</h2>
-            <p>
-              Analyze historical stock prices using SMA, EMA, RSI,
-              MACD and volatility indicators.
-            </p>
+                <button
+                  className="analysis-button"
+                  onClick={handleTechnicalAnalysis}
+                >
+                  Open Technical Analysis <span>→</span>
+                </button>
+              </div>
+            </section>
 
-            <button
-              type="button"
-              onClick={handleTechnicalAnalysis}
-            >
-              Analyze with Technical Analysis Agent
-            </button>
-          </div>
+            <section className="research-section">
+              <div className="section-heading section-heading-responsive">
+                <div>
+                  <p className="eyebrow">COMPANY FUNDAMENTALS</p>
+                  <h2>Financial Statements</h2>
+                  <p>Explore the available financial metrics.</p>
+                </div>
 
-          <div className="financial-statements">
-            <h2>Financial Statements</h2>
+                <select
+                  className="period-select statement-select"
+                  value={statement}
+                  onChange={(e) => setStatement(e.target.value)}
+                  aria-label="Select financial statement"
+                >
+                  {Object.keys(financialStatements).map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+              </div>
 
-            <label>Select Statement: </label>
+              {unavailableStatements.includes(selectedStock.symbol) ? (
+                <div className="empty-data">
+                  <span>▤</span>
+                  <h3>Financial data unavailable</h3>
+                  <p>
+                    Financial statement data is currently unavailable for
+                    {` ${selectedStock.name}`}.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="table-scroll">
+                    <table className="research-table financial-table">
+                      <thead>
+                        <tr>
+                          <th>Financial Metric</th>
+                          <th>Value</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {financialStatements[statement].map((item) => (
+                          <tr key={item.label}>
+                            <td>{item.label}</td>
+                            <td className="close-value">{item.value}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="sample-note">
+                    These are illustrative sample values. Actual financial
+                    data is not connected yet.
+                  </p>
+                </>
+              )}
+            </section>
 
-            <select
-              value={statement}
-              onChange={(e) => setStatement(e.target.value)}
-            >
-              <option value="Income Statement">Income Statement</option>
-              <option value="Balance Sheet">Balance Sheet</option>
-              <option value="Cash Flow Statement">Cash Flow Statement</option>
-            </select>
+            <section className="research-section validation-section">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">DATA QUALITY</p>
+                  <h2>Data Source & Validation</h2>
+                  <p>Review the source information and validation checks.</p>
+                </div>
 
-            <h3>{statement}</h3>
+                <span className={`validation-status ${allValid ? "passed" : "failed"}`}>
+                  {allValid ? "✓ All checks passed" : "⚠ Checks need attention"}
+                </span>
+              </div>
 
-            {unavailableStatements.includes(selectedStock.symbol) ? (
-              <p>
-                Financial statement data is currently unavailable for{" "}
-                {selectedStock.name}.
-              </p>
-            ) : (
-              <>
-                <table border="1" cellPadding="10">
-                  <thead>
-                    <tr>
-                      <th>Financial Metric</th>
-                      <th>Value</th>
-                    </tr>
-                  </thead>
-
-                  <tbody>
-                    {financialStatements[statement].map((item) => (
-                      <tr key={item.label}>
-                        <td>{item.label}</td>
-                        <td>{item.value}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-                <p>
-                  Illustrative sample values only. Actual financial data
-                  is not connected yet.
-                </p>
-              </>
-            )}
-          </div>
-
-          <div className="data-metadata">
-            <h2>Data Source & Validation</h2>
-
-            <p><strong>Data Provider:</strong> Alpha Vantage (planned)</p>
-            <p><strong>Retrieved At:</strong> Sample timestamp (demo)</p>
-
-            <p>
-              <strong>Latest Trading Date:</strong>{" "}
-              {filteredPrices.length > 0
-                ? filteredPrices[0].date
-                : "No trading records available"}
-            </p>
-
-            <p>
-              <strong>Data Status:</strong>{" "}
-              {allValid
-                ? "All sample validation checks passed"
-                : "Some validation checks failed"}
-            </p>
-
-            <h3>Data Validation Results</h3>
-
-            <ul>
-              {validationChecks.map((check) => (
-                <li key={check.label}>
-                  {check.label}:{" "}
-                  <strong style={{ color: check.passed ? "green" : "red" }}>
-                    {check.passed ? "Passed" : "Failed"}
+              <div className="metadata-grid">
+                <div>
+                  <span>Data Provider</span>
+                  <strong>Alpha Vantage (planned)</strong>
+                </div>
+                <div>
+                  <span>Retrieved At</span>
+                  <strong>Sample timestamp (demo)</strong>
+                </div>
+                <div>
+                  <span>Latest Trading Date</span>
+                  <strong>
+                    {filteredPrices.length > 0
+                      ? filteredPrices[0].date
+                      : "No trading records available"}
                   </strong>
-                </li>
-              ))}
-            </ul>
+                </div>
+              </div>
 
+              <h3 className="validation-title">Validation Results</h3>
+
+              <div className="validation-grid">
+                {validationChecks.map((check) => (
+                  <div className="validation-item" key={check.label}>
+                    <span>{check.label}</span>
+                    <strong className={check.passed ? "check-passed" : "check-failed"}>
+                      {check.passed ? "✓ Passed" : "✕ Failed"}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+
+              <p className="sample-note">
+                Validation is currently performed on illustrative sample
+                data in the frontend.
+              </p>
+            </section>
+          </>
+        )}
+
+        {!selectedStock && (
+          <section className="research-empty-state">
+            <div className="empty-search-icon">⌕</div>
+            <h2>Start your stock research</h2>
             <p>
-              Validation is currently performed on illustrative sample
-              data in the frontend.
+              Search for a company above or select one of the popular stock
+              symbols to explore its available information.
             </p>
-          </div>
-        </>
-      )}
+          </section>
+        )}
+
+        <footer className="research-footer">
+          Market Research AI · Stock Research Workspace
+        </footer>
+      </main>
     </div>
   );
 }
