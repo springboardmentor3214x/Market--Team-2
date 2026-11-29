@@ -12,6 +12,7 @@ import ResearchHistory from "./pages/ResearchHistory";
 import StockResearch from "./pages/StockResearch";
 
 import ProtectedRoute from "./components/ProtectedRoute";
+import TechnicalAnalysis from "./pages/TechnicalAnalysis";
 
 function NotFound() {
   return (
@@ -79,6 +80,16 @@ function App() {
             </ProtectedRoute>
           }
         />
+        {/* Module 4 Route */}
+<Route
+  path="/technical-analysis"
+  element={
+    <ProtectedRoute>
+      <TechnicalAnalysis />
+    </ProtectedRoute>
+  }
+/>
+
 
         {/* 404 Route */}
         <Route path="*" element={<NotFound />} />

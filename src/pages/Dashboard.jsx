@@ -21,9 +21,21 @@ function Dashboard() {
       </div>
 
       <div className="dashboard-cards">
+
         <Link to="/stock-research" className="dashboard-card">
           <h3>Stock Research</h3>
-          <p>Search stocks and explore historical prices, company profiles and financial statements.</p>
+          <p>
+            Search stocks and explore historical prices, company profiles
+            and financial statements.
+          </p>
+        </Link>
+
+        <Link to="/technical-analysis" className="dashboard-card">
+          <h3>Technical Analysis</h3>
+          <p>
+            Analyze stock trends using SMA, EMA, RSI, MACD and
+            historical volatility.
+          </p>
         </Link>
 
         <Link to="/research-history" className="dashboard-card">
@@ -45,6 +57,7 @@ function Dashboard() {
           <h3>My Profile</h3>
           <p>View and manage your account details.</p>
         </Link>
+
       </div>
     </div>
   );

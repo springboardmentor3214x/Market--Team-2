@@ -1,0 +1,292 @@
+
+/* Main Page */
+.technical-page {
+  min-height: 100vh;
+  padding: 32px;
+  max-width: 1450px;
+  margin: 0 auto;
+  background: #f8fafc;
+  color: #1e293b;
+  font-family: Arial, sans-serif;
+}
+
+/* Header */
+.technical-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 30px;
+}
+
+.technical-header h1 {
+  margin: 0 0 8px;
+  font-size: 30px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.technical-header p {
+  margin: 0;
+  font-size: 15px;
+  color: #64748b;
+}
+
+/* Search Section */
+.technical-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 25px;
+}
+
+.technical-search input {
+  width: 100%;
+  max-width: 420px;
+  padding: 14px 16px;
+  font-size: 15px;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.technical-search input:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.technical-search button {
+  padding: 14px 25px;
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  border-radius: 9px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.technical-search button:hover {
+  background: #1d4ed8;
+}
+
+.technical-search button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Error and Loading */
+.technical-error {
+  padding: 15px 18px;
+  margin-bottom: 22px;
+  color: #991b1b;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  border-radius: 9px;
+  font-size: 14px;
+}
+
+.technical-loading {
+  padding: 18px;
+  margin-bottom: 20px;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border-radius: 9px;
+  font-weight: 600;
+}
+
+/* Stock Information */
+.technical-stock-info {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 20px;
+  padding: 25px;
+  margin-bottom: 30px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 13px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+
+.technical-stock-info h2 {
+  margin: 9px 0;
+  font-size: 25px;
+  color: #0f172a;
+}
+
+.technical-stock-info p,
+.technical-stock-info span {
+  color: #64748b;
+  font-size: 14px;
+}
+
+/* Section Headings */
+.technical-section-title {
+  margin: 32px 0 17px;
+  color: #0f172a;
+  font-size: 21px;
+  font-weight: 700;
+}
+
+/* Summary Cards */
+.technical-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 17px;
+}
+
+.technical-card {
+  padding: 23px;
+  margin-bottom: 20px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+}
+
+.technical-summary-grid .technical-card {
+  margin-bottom: 0;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.technical-summary-grid .technical-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 7px 18px rgba(15, 23, 42, 0.08);
+}
+
+.technical-card span {
+  display: block;
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.technical-card h3 {
+  margin: 12px 0 7px;
+  color: #0f172a;
+  font-size: 23px;
+  font-weight: 700;
+}
+
+.technical-card p {
+  margin: 7px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* Technical Conditions */
+.technical-description {
+  margin-top: 23px;
+  padding: 25px;
+}
+
+.technical-description h3 {
+  margin-top: 0;
+  font-size: 18px;
+  color: #0f172a;
+}
+
+.technical-description ul {
+  padding-left: 23px;
+  color: #334155;
+  line-height: 2;
+  font-size: 14px;
+}
+
+.technical-description li {
+  padding-left: 4px;
+}
+
+.technical-description p {
+  color: #475569;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+/* Chart Cards */
+.technical-chart-card {
+  padding: 25px;
+  margin-bottom: 25px;
+  overflow: hidden;
+}
+
+.technical-chart-description {
+  margin: 0 0 22px;
+  color: #64748b;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+/* Recharts */
+.technical-chart-card .recharts-wrapper {
+  font-size: 12px;
+}
+
+.technical-chart-card .recharts-cartesian-grid line {
+  stroke: #e2e8f0;
+}
+
+.technical-chart-card .recharts-text {
+  fill: #64748b;
+}
+
+/* Responsive Tablet */
+@media (max-width: 1100px) {
+  .technical-summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .technical-stock-info {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Responsive Mobile */
+@media (max-width: 650px) {
+  .technical-page {
+    padding: 18px;
+  }
+
+  .technical-header h1 {
+    font-size: 25px;
+  }
+
+  .technical-search {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .technical-search input {
+    max-width: none;
+    box-sizing: border-box;
+  }
+
+  .technical-search button {
+    width: 100%;
+  }
+
+  .technical-stock-info,
+  .technical-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .technical-stock-info {
+    padding: 20px;
+  }
+
+  .technical-card {
+    padding: 19px;
+  }
+
+  .technical-section-title {
+    font-size: 19px;
+  }
+
+  .technical-chart-card {
+    padding: 14px;
+  }
+}

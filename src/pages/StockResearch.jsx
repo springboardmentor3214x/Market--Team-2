@@ -191,6 +191,39 @@ function StockResearch() {
     }
   };
 
+  // MODULE 4: SEND MODULE 2 DATA TO TECHNICAL ANALYSIS AGENT
+
+  const handleTechnicalAnalysis = () => {
+    if (!selectedStock) {
+      setError("Please select a stock first.");
+      return;
+    }
+
+    if (selectedStock.symbol !== "INFY" || filteredPrices.length === 0) {
+      setError(
+        "Historical sample data is currently available only for INFY. Please select INFY to test the Technical Analysis Agent with Module 2 data."
+      );
+      return;
+    }
+
+    const historicalData = filteredPrices.map((item) => ({
+      date: item.date,
+      open: Number(String(item.open).replace(/,/g, "")),
+      high: Number(String(item.high).replace(/,/g, "")),
+      low: Number(String(item.low).replace(/,/g, "")),
+      close: Number(String(item.close).replace(/,/g, "")),
+      volume: Number(String(item.volume).replace(/,/g, ""))
+    }));
+
+    navigate("/technical-analysis", {
+      state: {
+        stock: selectedStock,
+        historicalData: historicalData,
+        dataSource: "Module 2 Stock Research"
+      }
+    });
+  };
+
   return (
     <div className="stock-research">
 
@@ -298,6 +331,23 @@ function StockResearch() {
               )}
 
             <p>Illustrative sample data, not actual market prices.</p>
+          </div>
+
+          {/* MODULE 4 BUTTON */}
+
+          <div className="technical-analysis-link">
+            <h2>Technical Analysis</h2>
+            <p>
+              Analyze historical stock prices using SMA, EMA, RSI,
+              MACD and volatility indicators.
+            </p>
+
+            <button
+              type="button"
+              onClick={handleTechnicalAnalysis}
+            >
+              Analyze with Technical Analysis Agent
+            </button>
           </div>
 
           <div className="financial-statements">
