@@ -301,6 +301,12 @@ def run_fundamental_from_db(
             "Run POST /stocks/fetch/{ticker} first to populate the database."
         )
 
+    if pb_ratio is None and market_cap and equity:
+        limitations,append(
+            "P/B ratio could not be calculated reliabli - "
+            "unit mismatch between market_cap and equity values in DB"
+        )
+
     # ── Step 2: Income Statement (most recent period) ─────────────────────────
     income_row = (
         db.query(FinancialStatement)
@@ -368,7 +374,9 @@ def run_fundamental_from_db(
     # ── Step 5: Derive P/B ratio from market_cap ÷ equity ────────────────────
     pb_ratio = None
     if market_cap and equity and equity > 0:
-        pb_ratio = round(market_cap / equity, 4)
+        raw_pb = market_cap / equity
+        if 0.1 <= raw_pb <= 108:
+            pb_ratio = round(raw_pb, 4)
 
     # ── Step 6: Build request and run existing analyze() ─────────────────────
     request = FundamentalAnalysisRequest(
