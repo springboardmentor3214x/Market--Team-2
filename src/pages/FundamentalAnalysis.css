@@ -8,14 +8,15 @@
 .fund-topbar {
   height: 70px;
   padding: 0 6%;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   background: #101c35;
   color: #ffffff;
 }
 
 .fund-back {
+  justify-self: start;
   border: 1px solid #43516a;
   border-radius: 8px;
   padding: 9px 14px;
@@ -29,6 +30,7 @@
 }
 
 .fund-brand {
+  grid-column: 2;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -43,11 +45,6 @@
   border-radius: 9px;
   background: #5276e8;
   font-weight: 800;
-}
-
-.fund-workspace-label {
-  color: #b9c5dc;
-  font-size: 13px;
 }
 
 .fund-main {

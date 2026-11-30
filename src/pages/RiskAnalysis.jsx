@@ -77,8 +77,6 @@ function RiskAnalysis() {
           <div className="risk-brand-mark">M</div>
           <span>Market Research AI</span>
         </div>
-
-        <span className="risk-workspace-label">Module 3 · Risk Analysis Agent</span>
       </header>
 
       <main className="risk-main">

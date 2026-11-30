@@ -89,8 +89,6 @@ function NewsAnalysis() {
           <div className="news-brand-mark">M</div>
           <span>Market Research AI</span>
         </div>
-
-        <span className="news-workspace-label">Module 5 · News & Sentiment Agent</span>
       </header>
 
       <main className="news-main">

@@ -83,8 +83,6 @@ function FundamentalAnalysis() {
           <div className="fund-brand-mark">M</div>
           <span>Market Research AI</span>
         </div>
-
-        <span className="fund-workspace-label">Module 3 · Fundamental Analysis Agent</span>
       </header>
 
       <main className="fund-main">
