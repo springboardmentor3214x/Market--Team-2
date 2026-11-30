@@ -16,7 +16,7 @@ pip install -r requirements.txt
 
 python main.py
 
-This starts the API at http://127.0.0.1:8000. You don't need to configure a database just to get started—by default, config.py creates a local SQLite file (stock_research_db.sqlite) and sets up the tables automatically. If you want to use PostgreSQL instead, copy .env.example to .env and add your DATABASE_URL.
+This starts the API at http://127.0.0.1:8000. You don't need to configure a database just to get started - by default, config.py creates a local SQLite file (stock_research_db.sqlite) and sets up the tables automatically. If you want to use PostgreSQL instead, copy .env.example to .env and add your DATABASE_URL.
 
 2. Open a second terminal and start the frontend:
 
