@@ -3,6 +3,7 @@ To get the project running locally, clone the repository first and then run the 
 1. Clone the repo and start the backend:
 
 powershell
+
 git clone https://github.com/springboardmentor3214x/Market--Team-2.git
 
 cd Market--Team-2
@@ -20,6 +21,7 @@ This starts the API at http://127.0.0.1:8000. You don't need to configure a data
 2. Open a second terminal and start the frontend:
 
 powershell
+
 cd Market--Team-2
 
 npm install
