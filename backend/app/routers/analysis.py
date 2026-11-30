@@ -1,5 +1,7 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from backend.app.db.session import get_db
@@ -21,10 +23,10 @@ from backend.app.schemas.risk import (
     RiskAnalysisResponse,
 )
 
-from backend.app.services.fundamental_agent import fundamental_agent
+from backend.app.services.fundamental_agent import fundamental_agent, run_fundamental_from_db
 from backend.app.services.technical_agent import technical_agent
 from backend.app.services.news_agent import news_agent
-from backend.app.services.risk_agent import risk_agent
+from backend.app.services.risk_agent import risk_agent, run_risk_from_db
 
 from backend.app.services.market_data import market_service
 
@@ -32,7 +34,6 @@ from backend.app.validators.financial_validators import (
     validate_ohlcv_data,
     validate_financial_statement,
 )
-from backend.app.services.fundamental_agent import run_fundamental_from_db
 
 router = APIRouter(
     prefix="/analysis",
@@ -141,10 +142,35 @@ def analyze_technical(
     "/news",
     response_model=NewsAnalysisResponse
 )
-def analyze_news(payload: NewsAnalysisRequest):
-    """Run News and Sentiment Agent analysis on supplied articles."""
+def analyze_news(
+    payload: NewsAnalysisRequest,
+    db: Session = Depends(get_db)
+):
+    """Run News and Sentiment Agent analysis on supplied articles or auto-fetch live news."""
 
-    return news_agent.analyze(payload)
+    return news_agent.analyze(payload, db=db)
+
+
+@router.get(
+    "/news/{ticker}",
+    response_model=NewsAnalysisResponse,
+    summary="Live financial news & sentiment analysis for a stock"
+)
+def get_live_news_analysis(
+    ticker: str,
+    company_name: Optional[str] = Query(default=None, description="Optional company name for broader search"),
+    max_articles: int = Query(default=12, ge=1, le=30),
+    db: Session = Depends(get_db)
+):
+    """Fetch live financial news & official announcements and run sentiment analysis."""
+
+    request = NewsAnalysisRequest(
+        ticker=ticker,
+        company_name=company_name,
+        auto_fetch=True,
+        max_articles=max_articles,
+    )
+    return news_agent.analyze(request, db=db)
 
 
 @router.post(
@@ -155,3 +181,26 @@ def analyze_risk(payload: RiskAnalysisRequest):
     """Run Risk Agent analysis."""
 
     return risk_agent.analyze(payload)
+
+
+@router.get(
+    "/risk/{ticker}",
+    response_model=RiskAnalysisResponse,
+    summary="Automatic DB- and multi-agent-driven risk analysis"
+)
+def analyze_risk_db(
+    ticker: str,
+    period: str = Query(default="1y", description="Lookback period for volatility & drawdown (e.g. 3mo, 6mo, 1y)"),
+    db: Session = Depends(get_db)
+):
+    """
+    Computes annualized historical volatility & maximum drawdown from historical prices,
+    checks financial & sector risks, and identifies conflicts across Fundamental, Technical, and News agents.
+    """
+    try:
+        return run_risk_from_db(db, ticker, period=period)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Risk analysis error: {str(e)}"
+        )

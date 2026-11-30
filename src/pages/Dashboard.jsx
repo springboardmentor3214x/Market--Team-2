@@ -1,144 +1,308 @@
-import { useState, useEffect } from "react";
+
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import api from "../services/api";
+import "./Dashboard.css";
+
+const dashboardItems = [
+  {
+    title: "Stock Research",
+    description:
+      "Search stocks and explore historical prices, company profiles, and financial statements.",
+    icon: "📈",
+    category: "RESEARCH",
+    path: "/stock-research",
+    color: "teal",
+  },
+  {
+    title: "Technical Analysis",
+    description:
+      "Study market trends using SMA, EMA, RSI, MACD, and historical volatility.",
+    icon: "📊",
+    category: "ANALYSIS",
+    path: "/technical-analysis",
+    color: "blue",
+  },
+  {
+    title: "Fundamental Analysis",
+    description:
+      "Evaluate revenue, profitability margins, debt stability, P/E, P/B, and ROE ratios.",
+    icon: "🏦",
+    category: "FUNDAMENTALS",
+    path: "/fundamental-analysis",
+    color: "purple",
+  },
+  {
+    title: "News & Sentiment",
+    description:
+      "Collect financial news and official announcements with contextual sentiment and event summaries.",
+    icon: "📰",
+    category: "INTELLIGENCE",
+    path: "/news-analysis",
+    color: "teal",
+  },
+  {
+    title: "Risk Analysis",
+    description:
+      "Measure annualized volatility, maximum drawdown, sector risks, and cross-agent conflicts.",
+    icon: "🛡️",
+    category: "RISK",
+    path: "/risk-analysis",
+    color: "orange",
+  },
+  {
+    title: "Research History",
+    description:
+      "Review your previous stock research and analysis activities.",
+    icon: "🕘",
+    category: "ACTIVITY",
+    path: "/research-history",
+    color: "purple",
+  },
+  {
+    title: "My Watchlist",
+    description:
+      "Keep your selected stocks organized in one convenient place.",
+    icon: "⭐",
+    category: "TRACKING",
+    path: "/watchlist",
+    color: "orange",
+  },
+  {
+    title: "Preferences",
+    description:
+      "Manage your research preferences and customize your workspace.",
+    icon: "⚙️",
+    category: "SETTINGS",
+    path: "/preferences",
+    color: "pink",
+  },
+];
 
 function Dashboard() {
   const navigate = useNavigate();
-  const [quickSearch, setQuickSearch] = useState("");
-  const [recentHistory, setRecentHistory] = useState([]);
-  const [watchlistCount, setWatchlistCount] = useState(0);
-
-  useEffect(() => {
-    // Load summary info
-    const loadOverview = async () => {
-      try {
-        const histRes = await api.get("/research-history?limit=4");
-        setRecentHistory(histRes.data || []);
-      } catch (err) {
-        console.log("History overview note:", err);
-      }
-
-      try {
-        const wlRes = await api.get("/watchlist");
-        setWatchlistCount(wlRes.data?.length || 0);
-      } catch (err) {
-        console.log("Watchlist overview note:", err);
-      }
-    };
-
-    loadOverview();
-  }, []);
+  const [searchTerm, setSearchTerm] = useState("");
 
   const handleLogout = () => {
     sessionStorage.removeItem("token");
     navigate("/login");
   };
 
-  const handleQuickSearchSubmit = (e) => {
-    e.preventDefault();
-    if (quickSearch.trim()) {
-      navigate(`/stock-research?ticker=${encodeURIComponent(quickSearch.trim().toUpperCase())}`);
-    }
-  };
+  const filteredItems = dashboardItems.filter((item) => {
+    const searchText = searchTerm.toLowerCase();
+
+    return (
+      item.title.toLowerCase().includes(searchText) ||
+      item.description.toLowerCase().includes(searchText) ||
+      item.category.toLowerCase().includes(searchText)
+    );
+  });
 
   return (
-    <div className="dashboard">
-      <div className="dashboard-header">
-        <div>
-          <h1>Welcome to Market Research AI</h1>
-          <p>Your personal multi-agent stock research workspace</p>
-        </div>
+    <div className="dashboard-layout">
+      <aside className="dashboard-sidebar">
+        <Link to="/dashboard" className="dashboard-brand">
+          <div className="dashboard-brand-icon">M</div>
+          <div>
+            <strong>Market Research</strong>
+            <span>AI WORKSPACE</span>
+          </div>
+        </Link>
 
-        <button onClick={handleLogout} className="back-button" style={{ background: "#fee2e2", color: "#991b1b", border: "1px solid #f87171" }}>
-          Logout
-        </button>
-      </div>
+        <div className="sidebar-label">WORKSPACE</div>
 
-      {/* Quick Search Bar */}
-      <div style={{ background: "#ffffff", padding: "20px 25px", borderRadius: "14px", border: "1px solid #e2e8f0", marginBottom: "25px", boxShadow: "0 2px 8px rgba(15,23,42,0.04)" }}>
-        <h3 style={{ margin: "0 0 10px", color: "#1e3a8a", fontSize: "18px" }}>Quick Stock Analysis</h3>
-        <form onSubmit={handleQuickSearchSubmit} style={{ display: "flex", gap: "12px" }}>
-          <input
-            type="text"
-            placeholder="Enter stock symbol (e.g. INFY, TCS, RELIANCE, AAPL, IBM)..."
-            value={quickSearch}
-            onChange={(e) => setQuickSearch(e.target.value)}
-            style={{ flex: 1, padding: "12px 16px", borderRadius: "8px", border: "1px solid #cbd5e1", fontSize: "15px" }}
-          />
-          <button
-            type="submit"
-            style={{ padding: "12px 24px", background: "#2563eb", color: "#ffffff", border: "none", borderRadius: "8px", cursor: "pointer", fontWeight: "600", fontSize: "14px" }}
-          >
-            Research Stock &rarr;
+        <nav className="dashboard-navigation">
+          <Link to="/dashboard" className="sidebar-link active">
+            <span>⌂</span> Dashboard
+          </Link>
+
+          <Link to="/stock-research" className="sidebar-link">
+            <span>📈</span> Stock Research
+          </Link>
+
+          <Link to="/technical-analysis" className="sidebar-link">
+            <span>📊</span> Technical Analysis
+          </Link>
+
+          <Link to="/fundamental-analysis" className="sidebar-link">
+            <span>🏦</span> Fundamental Analysis
+          </Link>
+
+          <Link to="/news-analysis" className="sidebar-link">
+            <span>📰</span> News & Sentiment
+          </Link>
+
+          <Link to="/risk-analysis" className="sidebar-link">
+            <span>🛡️</span> Risk Analysis
+          </Link>
+
+          <Link to="/research-history" className="sidebar-link">
+            <span>🕘</span> Research History
+          </Link>
+
+          <Link to="/watchlist" className="sidebar-link">
+            <span>⭐</span> My Watchlist
+          </Link>
+
+          <div className="sidebar-label sidebar-settings-label">
+            PERSONAL
+          </div>
+
+          <Link to="/preferences" className="sidebar-link">
+            <span>⚙️</span> Preferences
+          </Link>
+        </nav>
+
+        <div className="sidebar-bottom">
+          <div className="sidebar-help">
+            <span>💡</span>
+            <div>
+              <strong>Research smarter</strong>
+              <p>Explore your AI research tools.</p>
+            </div>
+          </div>
+
+          <button className="sidebar-logout" onClick={handleLogout}>
+            <span>↪</span> Logout
           </button>
-        </form>
-      </div>
-
-      <div className="dashboard-cards">
-        <Link to="/stock-research" className="dashboard-card">
-          <h3>Stock Research</h3>
-          <p>Search stocks and explore live prices, historical OHLCV data, Pandas validation, and financial statements.</p>
-        </Link>
-
-        <Link to="/research-history" className="dashboard-card">
-          <h3>Research History</h3>
-          <p>
-            View your previous research activities.
-            {recentHistory.length > 0 && ` (${recentHistory.length} recorded recently)`}
-          </p>
-        </Link>
-
-        <Link to="/watchlist" className="dashboard-card">
-          <h3>My Watchlist</h3>
-          <p>
-            Keep track of your selected stocks.
-            {watchlistCount > 0 ? ` (${watchlistCount} stocks saved)` : " (0 stocks saved)"}
-          </p>
-        </Link>
-
-        <Link to="/preferences" className="dashboard-card">
-          <h3>Preferences</h3>
-          <p>Manage your default market (NSE, BSE, NASDAQ, NYSE) and research analysis periods.</p>
-        </Link>
-      </div>
-
-      {/* Recent Activity Snapshot */}
-      {recentHistory.length > 0 && (
-        <div style={{ marginTop: "30px", background: "#ffffff", padding: "20px 25px", borderRadius: "14px", border: "1px solid #e2e8f0" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "15px" }}>
-            <h3 style={{ margin: 0, color: "#1e293b", fontSize: "18px" }}>Recent Research Activity</h3>
-            <Link to="/research-history" style={{ color: "#2563eb", fontSize: "13px", fontWeight: "600", textDecoration: "none" }}>
-              View All History &rarr;
-            </Link>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "12px" }}>
-            {recentHistory.map((item) => (
-              <div
-                key={item.id}
-                onClick={() => navigate(`/stock-research?ticker=${encodeURIComponent(item.stock_symbol || item.ticker_symbol)}`)}
-                style={{
-                  padding: "14px",
-                  background: "#f8fafc",
-                  borderRadius: "8px",
-                  border: "1px solid #e2e8f0",
-                  cursor: "pointer",
-                  transition: "border-color 0.2s"
-                }}
-              >
-                <div style={{ fontWeight: "bold", color: "#2563eb", fontSize: "16px" }}>
-                  {item.stock_symbol || item.ticker_symbol}
-                </div>
-                <div style={{ fontSize: "13px", color: "#475569", marginTop: "4px" }}>
-                  {item.company_name}
-                </div>
-                <div style={{ fontSize: "11px", color: "#94a3b8", marginTop: "6px" }}>
-                  {item.created_at ? new Date(item.created_at).toLocaleDateString() : "Recent"}
-                </div>
-              </div>
-            ))}
-          </div>
         </div>
-      )}
+      </aside>
+
+      <main className="dashboard-main">
+        <header className="dashboard-topbar">
+          <div>
+            <span className="topbar-label">YOUR WORKSPACE</span>
+            <p>Dashboard / Overview</p>
+          </div>
+
+          <div className="topbar-user">
+            <div className="user-avatar">M</div>
+            <div>
+              <strong>Research Workspace</strong>
+              <span>Member</span>
+            </div>
+          </div>
+        </header>
+
+        <div className="dashboard-content">
+          <section className="dashboard-welcome">
+            <div>
+              <span className="welcome-label">WELCOME TO YOUR WORKSPACE</span>
+
+              <h1>
+                Welcome to <span>Market Research AI</span>
+              </h1>
+
+              <p>
+                Your intelligent workspace for stock research,
+                technical analysis, and financial insights.
+              </p>
+
+              <button
+                className="welcome-button"
+                onClick={() => navigate("/stock-research")}
+              >
+                Start Stock Research <span>→</span>
+              </button>
+            </div>
+
+            <div className="welcome-decoration">
+              <div className="decoration-circle">M</div>
+              <div className="decoration-ring ring-one" />
+              <div className="decoration-ring ring-two" />
+            </div>
+          </section>
+
+          <section className="dashboard-section">
+            <div className="section-heading">
+              <div>
+                <span className="section-eyebrow">YOUR TOOLS</span>
+                <h2>Research Workspace</h2>
+                <p>Choose a tool to continue your work.</p>
+              </div>
+
+              <div className="workspace-count">
+                <strong>{dashboardItems.length}</strong>
+                <span>TOOLS AVAILABLE</span>
+              </div>
+            </div>
+
+            <div className="dashboard-search">
+              <span className="search-icon">⌕</span>
+
+              <input
+                type="text"
+                placeholder="Search research tools, analysis, watchlist..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+
+              {searchTerm && (
+                <button
+                  className="clear-search"
+                  onClick={() => setSearchTerm("")}
+                  aria-label="Clear search"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+
+            <div className="dashboard-cards">
+              {filteredItems.map((item) => (
+                <Link
+                  to={item.path}
+                  className="dashboard-card"
+                  key={item.title}
+                >
+                  <div className="card-top">
+                    <div className={`card-icon ${item.color}`}>
+                      {item.icon}
+                    </div>
+
+                    <span className="card-arrow">↗</span>
+                  </div>
+
+                  <span className="card-category">{item.category}</span>
+                  <h3>{item.title}</h3>
+                  <p>{item.description}</p>
+
+                  <div className="card-footer">
+                    <span>Open workspace</span>
+                    <span>→</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+
+            {filteredItems.length === 0 && (
+              <div className="dashboard-empty">
+                <span>🔎</span>
+                <h3>No tools found</h3>
+                <p>Try searching with a different keyword.</p>
+
+                <button onClick={() => setSearchTerm("")}>
+                  Clear search
+                </button>
+              </div>
+            )}
+          </section>
+
+          <section className="dashboard-info">
+            <div className="info-icon">💡</div>
+            <div>
+              <strong>Make better-informed research decisions</strong>
+              <p>
+                Explore historical stock data, technical indicators,
+                and your saved research in one workspace.
+              </p>
+            </div>
+          </section>
+
+          <footer className="dashboard-footer">
+            Market Research AI · Your intelligent research workspace
+          </footer>
+        </div>
+      </main>
     </div>
   );
 }

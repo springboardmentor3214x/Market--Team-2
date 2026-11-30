@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
+import "./Preferences.css";
 
 function Preferences() {
   const navigate = useNavigate();
@@ -45,70 +46,174 @@ function Preferences() {
       setSuccess("Preferences saved successfully!");
     } catch (error) {
       console.error("Error saving preferences:", error);
-      setError("Unable to save preferences. Please try again.");
+      setError(
+        error.response?.data?.detail ||
+        "Unable to save preferences. Please try again."
+      );
     } finally {
       setSaving(false);
     }
   };
 
+  const markets = [
+    { value: "NSE", name: "National Stock Exchange", region: "India" },
+    { value: "BSE", name: "Bombay Stock Exchange", region: "India" },
+    { value: "NYSE", name: "New York Stock Exchange", region: "USA" },
+    { value: "NASDAQ", name: "NASDAQ Stock Market", region: "USA" },
+  ];
+
+  const periods = [
+    { value: "1 month", label: "1 Month", description: "Short-term view" },
+    { value: "3 months", label: "3 Months", description: "Quarterly view" },
+    { value: "6 months", label: "6 Months", description: "Medium-term view" },
+    { value: "1 year", label: "1 Year", description: "Long-term view" },
+  ];
+
   return (
-    <div className="preferences-container">
-      <button
-        className="back-button"
-        onClick={() => navigate("/dashboard")}
-      >
-        ← Back to Dashboard
-      </button>
+    <div className="preferences-page">
+      <header className="preferences-topbar">
+        <div className="preferences-brand">
+          <div className="preferences-brand-icon">M</div>
+          <span>Market Research AI</span>
+        </div>
 
-      <div className="preferences-header">
-        <h1>User Preferences</h1>
-        <p>Customize your preferred stock market and analysis period.</p>
-      </div>
+        <button
+          className="preferences-back-button"
+          onClick={() => navigate("/dashboard")}
+        >
+          ← Dashboard
+        </button>
+      </header>
 
-      <div className="preferences-card">
+      <main className="preferences-main">
+        <section className="preferences-hero">
+          <div>
+            <span className="preferences-eyebrow">PERSONALIZATION</span>
+            <h1>Research Preferences</h1>
+            <p>
+              Customize your default stock market and analysis
+              period for your research workspace.
+            </p>
+          </div>
+
+          <div className="preferences-hero-icon">⚙</div>
+        </section>
+
         {loading ? (
-          <p>Loading preferences...</p>
+          <div className="preferences-state">
+            <div className="preferences-spinner"></div>
+            <h3>Loading your preferences...</h3>
+          </div>
         ) : (
-          <>
-            <div className="preference-field">
-              <label>Preferred Market</label>
-              <select
-                value={market}
-                onChange={(e) => setMarket(e.target.value)}
-              >
-                <option value="NSE">NSE</option>
-                <option value="BSE">BSE</option>
-                <option value="NYSE">NYSE</option>
-                <option value="NASDAQ">NASDAQ</option>
-              </select>
+          <section className="preferences-content">
+            <div className="preferences-section-heading">
+              <h2>Workspace Settings</h2>
+              <p>Choose the settings you want to use by default.</p>
             </div>
 
-            <div className="preference-field">
-              <label>Analysis Period</label>
-              <select
-                value={period}
-                onChange={(e) => setPeriod(e.target.value)}
-              >
-                <option value="1 month">1 month</option>
-                <option value="3 months">3 months</option>
-                <option value="6 months">6 months</option>
-                <option value="1 year">1 year</option>
-              </select>
+            <div className="preferences-field">
+              <div className="preferences-field-heading">
+                <div className="preferences-field-icon">▤</div>
+                <div>
+                  <h3>Preferred Stock Market</h3>
+                  <p>Select the exchange you usually research.</p>
+                </div>
+              </div>
+
+              <div className="preferences-market-grid">
+                {markets.map((item) => (
+                  <button
+                    type="button"
+                    key={item.value}
+                    className={`preferences-market-option ${
+                      market === item.value ? "selected" : ""
+                    }`}
+                    onClick={() => {
+                      setMarket(item.value);
+                      setSuccess("");
+                    }}
+                  >
+                    <span className="preferences-market-code">
+                      {item.value}
+                    </span>
+                    <span className="preferences-market-name">
+                      {item.name}
+                    </span>
+                    <span className="preferences-market-region">
+                      {item.region}
+                    </span>
+                    {market === item.value && (
+                      <span className="preferences-check">✓</span>
+                    )}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {error && <p className="preferences-error">{error}</p>}
-            {success && <p className="preferences-success">{success}</p>}
+            <div className="preferences-divider"></div>
 
-            <button
-              className="save-preferences-button"
-              onClick={savePreferences}
-              disabled={saving}
-            >
-              {saving ? "Saving..." : "Save Preferences"}
-            </button>
-          </>
+            <div className="preferences-field">
+              <div className="preferences-field-heading">
+                <div className="preferences-field-icon">◷</div>
+                <div>
+                  <h3>Default Analysis Period</h3>
+                  <p>Choose the time range for your stock analysis.</p>
+                </div>
+              </div>
+
+              <div className="preferences-period-grid">
+                {periods.map((item) => (
+                  <button
+                    type="button"
+                    key={item.value}
+                    className={`preferences-period-option ${
+                      period === item.value ? "selected" : ""
+                    }`}
+                    onClick={() => {
+                      setPeriod(item.value);
+                      setSuccess("");
+                    }}
+                  >
+                    <span>{item.label}</span>
+                    <small>{item.description}</small>
+                    {period === item.value && (
+                      <span className="preferences-period-check">✓</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {error && (
+              <div className="preferences-message error">
+                {error}
+              </div>
+            )}
+
+            {success && (
+              <div className="preferences-message success">
+                ✓ {success}
+              </div>
+            )}
+
+            <div className="preferences-save-area">
+              <p>Your changes are saved to your account.</p>
+              <button
+                className="preferences-save-button"
+                onClick={savePreferences}
+                disabled={saving}
+              >
+                {saving ? "Saving..." : "Save Preferences →"}
+              </button>
+            </div>
+          </section>
         )}
-      </div>
+
+        <footer className="preferences-footer">
+          <span>Market Research AI</span>
+          <span>Personalize your research experience.</span>
+        </footer>
+      </main>
     </div>
   );
 }

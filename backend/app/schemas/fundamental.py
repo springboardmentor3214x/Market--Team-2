@@ -23,6 +23,13 @@ class FundamentalAnalysisRequest(BaseModel):
 class FundamentalAnalysisResponse(BaseModel):
     ticker: str
     company_name: Optional[str] = None
+    signal: Optional[str] = None
+
+    revenue: Optional[float] = None
+    net_income: Optional[float] = None
+    total_assets: Optional[float] = None
+    total_debt: Optional[float] = None
+    shareholders_equity: Optional[float] = None
 
     profitability_summary: Optional[str] = None
     financial_stability: Optional[str] = None
@@ -30,6 +37,10 @@ class FundamentalAnalysisResponse(BaseModel):
     pe_ratio: Optional[float] = None
     pb_ratio: Optional[float] = None
     roe: Optional[float] = None
+    net_margin_pct: Optional[float] = None
+    debt_to_assets: Optional[float] = None
+    debt_to_equity: Optional[float] = None
+    asset_turnover: Optional[float] = None
 
     historical_comparison: Optional[str] = None
     peer_comparison: Optional[str] = None

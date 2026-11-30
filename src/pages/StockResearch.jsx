@@ -1,25 +1,18 @@
-import { useState, useEffect } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
-import api from "../services/api";
+
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import "./StockResearch.css";
 
 function StockResearch() {
   const navigate = useNavigate();
-  const location = useLocation();
 
-  const searchParams = new URLSearchParams(location.search);
-  const initialTicker = searchParams.get("ticker") || "INFY";
-
-  const [searchTerm, setSearchTerm] = useState(initialTicker);
+  const [searchTerm, setSearchTerm] = useState("");
   const [selectedStock, setSelectedStock] = useState(null);
-  const [historicalPrices, setHistoricalPrices] = useState([]);
-  const [validationReport, setValidationReport] = useState(null);
-  const [period, setPeriod] = useState("3 Months");
+  const [period, setPeriod] = useState("1 Month");
   const [statement, setStatement] = useState("Income Statement");
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [watchlistMessage, setWatchlistMessage] = useState("");
 
-  const sampleStocks = [
+  const stocks = [
     {
       symbol: "INFY",
       name: "Infosys Limited",
@@ -81,12 +74,25 @@ function StockResearch() {
     { date: "2026-05-15", open: "1,300.00", high: "1,340.00", low: "1,290.00", close: "1,320.00", volume: "800,000" }
   ];
 
-  const periodToBackendMap = {
-    "1 Month": "1mo",
-    "3 Months": "3mo",
-    "6 Months": "6mo",
-    "1 Year": "1y"
+  const periodMonths = {
+    "1 Month": 1,
+    "3 Months": 3,
+    "6 Months": 6,
+    "1 Year": 12
   };
+
+  const filteredPrices =
+    selectedStock?.symbol === "INFY"
+      ? samplePrices.filter((item) => {
+          const recordDate = new Date(item.date);
+          const latestDate = new Date("2026-11-16");
+          const startDate = new Date(latestDate);
+
+          startDate.setMonth(startDate.getMonth() - periodMonths[period]);
+
+          return recordDate >= startDate && recordDate <= latestDate;
+        })
+      : [];
 
   const financialStatements = {
     "Income Statement": [
@@ -108,385 +114,483 @@ function StockResearch() {
 
   const unavailableStatements = ["IBM"];
 
-  const fetchLiveStock = async (tickerSymbol, selectedPeriodLabel) => {
-    if (!tickerSymbol || !tickerSymbol.trim()) return;
-    const cleanTicker = tickerSymbol.trim().toUpperCase();
-    const backendPeriod = periodToBackendMap[selectedPeriodLabel] || "3mo";
+  // DATA VALIDATION
 
-    setLoading(true);
-    setError("");
-    setWatchlistMessage("");
+  const hasMissingValues = samplePrices.some((item) =>
+    Object.values(item).some(
+      (value) => value === "" || value === null || value === undefined
+    )
+  );
 
-    try {
-      const response = await api.get(`/stocks/${encodeURIComponent(cleanTicker)}?period=${backendPeriod}`);
-      const data = response.data;
-      const meta = data.metadata || {};
+  const dates = samplePrices.map((item) => item.date);
+  const hasDuplicateDates = new Set(dates).size !== dates.length;
 
-      setSelectedStock({
-        symbol: data.ticker || cleanTicker,
-        name: meta.name || cleanTicker,
-        exchange: meta.exchange || "NSE",
-        currency: meta.currency || "INR",
-        sector: meta.sector || "Information Technology",
-        industry: meta.industry || "Financial & IT",
-        price: meta.current_price !== undefined ? Number(meta.current_price).toLocaleString("en-US", { minimumFractionDigits: 2 }) : "1,520.00",
-        priceChange: meta.price_change,
-        priceChangePercent: meta.price_change_percent,
-        description: `${meta.name || cleanTicker} operates in ${meta.sector || "market industries"}. Data synchronized via ${meta.data_source || "Alpha Vantage & yfinance"}.`,
-        dataSource: meta.data_source || "Alpha Vantage",
-        lastUpdated: meta.last_updated || new Date().toISOString()
-      });
+  const hasInvalidDates = samplePrices.some((item) => {
+    const date = new Date(item.date);
 
-      // Map historical prices
-      if (Array.isArray(data.history) && data.history.length > 0) {
-        setHistoricalPrices(
-          data.history.map((row) => ({
-            date: row.date,
-            open: typeof row.open === "number" ? row.open.toLocaleString("en-US", { minimumFractionDigits: 2 }) : row.open,
-            high: typeof row.high === "number" ? row.high.toLocaleString("en-US", { minimumFractionDigits: 2 }) : row.high,
-            low: typeof row.low === "number" ? row.low.toLocaleString("en-US", { minimumFractionDigits: 2 }) : row.low,
-            close: typeof row.close === "number" ? row.close.toLocaleString("en-US", { minimumFractionDigits: 2 }) : row.close,
-            volume: typeof row.volume === "number" ? row.volume.toLocaleString() : row.volume
-          }))
-        );
-      } else {
-        setHistoricalPrices([]);
-      }
+    return (
+      Number.isNaN(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== item.date
+    );
+  });
 
-      // Backend Pandas validation report
-      if (data.validation_report) {
-        setValidationReport(data.validation_report);
-      }
+  const hasInvalidNumbers = samplePrices.some((item) =>
+    ["open", "high", "low", "close", "volume"].some((key) => {
+      const value = Number(String(item[key]).replace(/,/g, ""));
+      return !Number.isFinite(value) || value < 0;
+    })
+  );
 
-      // Log to research history for user
-      try {
-        await api.post("/research-history", {
-          ticker_symbol: cleanTicker,
-          company_name: meta.name || cleanTicker,
-          analysis_period: backendPeriod,
-          research_summary: {
-            price: meta.current_price,
-            change_percent: meta.price_change_percent,
-            source: meta.data_source
-          }
-        });
-      } catch (logErr) {
-        console.log("Research history log note:", logErr);
-      }
+  const hasInvalidOHLC = samplePrices.some((item) => {
+    const open = Number(item.open.replace(/,/g, ""));
+    const high = Number(item.high.replace(/,/g, ""));
+    const low = Number(item.low.replace(/,/g, ""));
+    const close = Number(item.close.replace(/,/g, ""));
 
-    } catch (apiErr) {
-      console.warn("Live API request note, checking sample data:", apiErr);
-      // Fallback to sample data if backend endpoint is unavailable
-      const fallback = sampleStocks.find(
-        (s) => s.symbol.toLowerCase() === cleanTicker.toLowerCase()
-      );
+    return (
+      high < Math.max(open, low, close) ||
+      low > Math.min(open, high, close)
+    );
+  });
 
-      if (fallback) {
-        setSelectedStock(fallback);
-        setHistoricalPrices(samplePrices);
-        setValidationReport({
-          total_records: samplePrices.length,
-          cleaned_records: samplePrices.length,
-          missing_values_detected: false,
-          duplicates_removed: 0,
-          ohlc_anomalies_detected: false,
-          is_chronological: true,
-          status: "PASSED (Sample)"
-        });
-      } else {
-        setError(apiErr.response?.data?.detail || `No stock data found for "${cleanTicker}".`);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (initialTicker) {
-      setSearchTerm(initialTicker);
-      fetchLiveStock(initialTicker, period);
-    }
-  }, [initialTicker]);
-
-  const handlePeriodChange = (newPeriod) => {
-    setPeriod(newPeriod);
-    if (selectedStock?.symbol) {
-      fetchLiveStock(selectedStock.symbol, newPeriod);
-    }
-  };
-
-  const handleSearch = (e) => {
-    e.preventDefault();
-    const term = searchTerm.trim().toUpperCase();
-    if (!term) {
-      setError("Please enter a company name or stock symbol.");
-      return;
-    }
-    fetchLiveStock(term, period);
-  };
-
-  const handleAddToWatchlist = async () => {
-    if (!selectedStock) return;
-    try {
-      setWatchlistMessage("");
-      await api.post("/watchlist", {
-        symbol: selectedStock.symbol,
-        company_name: selectedStock.name,
-        exchange: selectedStock.exchange
-      });
-      setWatchlistMessage(`✅ ${selectedStock.symbol} added to your watchlist!`);
-      setTimeout(() => setWatchlistMessage(""), 4000);
-    } catch (err) {
-      setWatchlistMessage(err.response?.data?.detail || "Could not add to watchlist.");
-    }
-  };
-
-  // Validation Checks mapping from Pandas Backend Engine
   const validationChecks = [
-    {
-      label: "Missing values",
-      passed: validationReport ? !validationReport.missing_values_detected : true
-    },
-    {
-      label: "Duplicate dates",
-      passed: validationReport ? validationReport.duplicates_removed === 0 : true
-    },
-    {
-      label: "Chronological order",
-      passed: validationReport ? !!validationReport.is_chronological : true
-    },
-    {
-      label: "Numeric & Date formats",
-      passed: true
-    },
-    {
-      label: "OHLC consistency",
-      passed: validationReport ? !validationReport.ohlc_anomalies_detected : true
-    }
+    { label: "Missing values", passed: !hasMissingValues },
+    { label: "Duplicate dates", passed: !hasDuplicateDates },
+    { label: "Date formats", passed: !hasInvalidDates },
+    { label: "Numeric formats", passed: !hasInvalidNumbers },
+    { label: "OHLC consistency", passed: !hasInvalidOHLC }
   ];
 
   const allValid = validationChecks.every((check) => check.passed);
 
+  const handleSearch = (e) => {
+    e.preventDefault();
+    setError("");
+    setSelectedStock(null);
+
+    const term = searchTerm.trim().toLowerCase();
+
+    if (!term) {
+      setError("Please enter a company name or stock symbol.");
+      return;
+    }
+
+    const result = stocks.find(
+      (stock) =>
+        stock.symbol.toLowerCase() === term ||
+        stock.name.toLowerCase().includes(term)
+    );
+
+    if (result) {
+      setSelectedStock(result);
+    } else {
+      setError("Company not found. Please enter a valid stock symbol.");
+    }
+  };
+
+  const handleTechnicalAnalysis = () => {
+    if (!selectedStock) {
+      setError("Please select a stock first.");
+      return;
+    }
+
+    if (selectedStock.symbol !== "INFY" || filteredPrices.length === 0) {
+      setError(
+        "Historical sample data is currently available only for INFY. Please select INFY to test the Technical Analysis Agent with Module 2 data."
+      );
+      return;
+    }
+
+    const historicalData = filteredPrices.map((item) => ({
+      date: item.date,
+      open: Number(String(item.open).replace(/,/g, "")),
+      high: Number(String(item.high).replace(/,/g, "")),
+      low: Number(String(item.low).replace(/,/g, "")),
+      close: Number(String(item.close).replace(/,/g, "")),
+      volume: Number(String(item.volume).replace(/,/g, ""))
+    }));
+
+    navigate("/technical-analysis", {
+      state: {
+        stock: selectedStock,
+        historicalData,
+        dataSource: "Module 2 Stock Research"
+      }
+    });
+  };
+
   return (
     <div className="stock-research">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+      <header className="research-topbar">
         <button
-          type="button"
+          className="research-back"
           onClick={() => navigate("/dashboard")}
-          className="back-button"
         >
-          ← Back to Dashboard
+          ← Dashboard
         </button>
 
-        <div style={{ display: "flex", gap: "10px" }}>
-          <button
-            type="button"
-            onClick={() => navigate("/research-history")}
-            style={{ padding: "10px 18px", background: "#e2e8f0", color: "#172554", border: "none", borderRadius: "8px", cursor: "pointer", fontSize: "14px" }}
-          >
-            Research History &rarr;
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/watchlist")}
-            style={{ padding: "10px 18px", background: "#e2e8f0", color: "#172554", border: "none", borderRadius: "8px", cursor: "pointer", fontSize: "14px" }}
-          >
-            My Watchlist &rarr;
-          </button>
+        <div className="research-brand">
+          <span className="brand-mark">M</span>
+          <span>Market Research AI</span>
         </div>
-      </div>
 
-      <h1>Stock Research Workspace</h1>
-      <p>Search companies and explore live stock market data, Pandas validation, and financial statements.</p>
+        <span className="workspace-label">Research Workspace</span>
+      </header>
 
-      <form onSubmit={handleSearch}>
-        <input
-          type="text"
-          placeholder="Enter company name or ticker (e.g. INFY, TCS, RELIANCE, AAPL, IBM)"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-        />
-        <button type="submit" disabled={loading}>
-          {loading ? "Searching..." : "Search"}
-        </button>
-      </form>
+      <main className="research-main">
+        <section className="research-heading">
+          <div>
+            <p className="eyebrow">MARKET INTELLIGENCE</p>
+            <h1>Stock Research</h1>
+            <p className="heading-description">
+              Explore company information, historical prices and financial data.
+            </p>
+          </div>
 
-      {error && <p style={{ color: "#ef4444", fontWeight: "bold" }}>{error}</p>}
-      {watchlistMessage && <p style={{ color: "#16a34a", fontWeight: "bold" }}>{watchlistMessage}</p>}
+          <div className="heading-icon">⌕</div>
+        </section>
 
-      {selectedStock && (
-        <>
-          <div className="stock-details">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap" }}>
-              <div>
-                <h2>{selectedStock.name}</h2>
-                <h3 style={{ margin: "4px 0 12px", color: "#2563eb" }}>{selectedStock.symbol}</h3>
-              </div>
+        <section className="search-panel">
+          <div className="section-heading">
+            <div>
+              <h2>Find a company</h2>
+              <p>Search using a company name or stock symbol.</p>
+            </div>
+            <span className="search-tag">STOCK EXPLORER</span>
+          </div>
+
+          <form className="stock-search-form" onSubmit={handleSearch}>
+            <div className="search-input-wrap">
+              <span className="search-symbol">⌕</span>
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Try INFY, TCS, Apple..."
+                aria-label="Company name or stock symbol"
+              />
+            </div>
+
+            <button type="submit" className="search-button">
+              Search Company <span>→</span>
+            </button>
+          </form>
+
+          {error && <div className="research-error">{error}</div>}
+
+          <div className="popular-stocks">
+            <span>POPULAR:</span>
+            {stocks.map((stock) => (
               <button
+                key={stock.symbol}
                 type="button"
-                onClick={handleAddToWatchlist}
-                style={{
-                  background: "#10b981",
-                  color: "#ffffff",
-                  border: "none",
-                  padding: "10px 18px",
-                  borderRadius: "8px",
-                  fontWeight: "600",
-                  cursor: "pointer",
-                  fontSize: "14px"
+                onClick={() => {
+                  setSearchTerm(stock.symbol);
+                  setSelectedStock(stock);
+                  setError("");
                 }}
               >
-                + Add to Watchlist
+                {stock.symbol}
               </button>
-            </div>
-
-            <p><strong>Description:</strong> {selectedStock.description}</p>
-            <p><strong>Exchange:</strong> {selectedStock.exchange}</p>
-            <p><strong>Currency:</strong> {selectedStock.currency}</p>
-            <p><strong>Sector:</strong> {selectedStock.sector}</p>
-            <p><strong>Industry:</strong> {selectedStock.industry}</p>
-
-            <h2>{selectedStock.currency} {selectedStock.price}</h2>
-            <p style={{ color: "#64748b", fontSize: "12px" }}>
-              Live market data retrieved via {selectedStock.dataSource || "Alpha Vantage & yfinance"}.
-            </p>
+            ))}
           </div>
+        </section>
 
-          <div className="historical-prices">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
-              <h2>Historical Stock Prices</h2>
+        {selectedStock && (
+          <>
+            <section className="company-overview">
+              <div className="company-main">
+                <div className="company-avatar">
+                  {selectedStock.symbol.slice(0, 1)}
+                </div>
 
-              <div>
-                <label style={{ marginRight: "8px", fontWeight: "600" }}>Select Period: </label>
+                <div>
+                  <div className="company-title-row">
+                    <h2>{selectedStock.name}</h2>
+                    <span className="company-symbol">
+                      {selectedStock.symbol}
+                    </span>
+                  </div>
+                  <p>{selectedStock.description}</p>
+                </div>
+              </div>
+
+              <div className="company-price">
+                <span>Sample Reference Price</span>
+                <strong>
+                  {selectedStock.currency === "INR" ? "₹" : "$"}
+                  {selectedStock.price}
+                </strong>
+                <small>{selectedStock.exchange} · {selectedStock.currency}</small>
+              </div>
+
+              <div className="company-details">
+                <div>
+                  <span>Sector</span>
+                  <strong>{selectedStock.sector}</strong>
+                </div>
+                <div>
+                  <span>Industry</span>
+                  <strong>{selectedStock.industry}</strong>
+                </div>
+                <div>
+                  <span>Exchange</span>
+                  <strong>{selectedStock.exchange}</strong>
+                </div>
+                <div>
+                  <span>Agents</span>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
+                    <button
+                      type="button"
+                      className="search-button"
+                      style={{ padding: "8px 12px", fontSize: "12px" }}
+                      onClick={() => navigate(`/fundamental-analysis?ticker=${encodeURIComponent(selectedStock.symbol)}`)}
+                    >
+                      Fundamentals →
+                    </button>
+                    <button
+                      type="button"
+                      className="search-button"
+                      style={{ padding: "8px 12px", fontSize: "12px" }}
+                      onClick={() => {
+                        if (selectedStock.symbol === "INFY" && filteredPrices.length > 0) {
+                          handleTechnicalAnalysis();
+                        } else {
+                          navigate("/technical-analysis", {
+                            state: { stock: selectedStock }
+                          });
+                        }
+                      }}
+                    >
+                      Technical Analysis →
+                    </button>
+                    <button
+                      type="button"
+                      className="search-button"
+                      style={{ padding: "8px 12px", fontSize: "12px" }}
+                      onClick={() => navigate(`/news-analysis?ticker=${encodeURIComponent(selectedStock.symbol)}`)}
+                    >
+                      News & Sentiment →
+                    </button>
+                    <button
+                      type="button"
+                      className="search-button"
+                      style={{ padding: "8px 12px", fontSize: "12px" }}
+                      onClick={() => navigate(`/risk-analysis?ticker=${encodeURIComponent(selectedStock.symbol)}`)}
+                    >
+                      Risk Analysis →
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="research-section">
+              <div className="section-heading section-heading-responsive">
+                <div>
+                  <p className="eyebrow">PRICE HISTORY</p>
+                  <h2>Historical Market Data</h2>
+                  <p>Review available historical trading records.</p>
+                </div>
+
                 <select
+                  className="period-select"
                   value={period}
-                  onChange={(e) => handlePeriodChange(e.target.value)}
+                  onChange={(e) => setPeriod(e.target.value)}
+                  aria-label="Select historical data period"
                 >
-                  <option value="1 Month">1 Month</option>
-                  <option value="3 Months">3 Months</option>
-                  <option value="6 Months">6 Months</option>
-                  <option value="1 Year">1 Year</option>
+                  {Object.keys(periodMonths).map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
                 </select>
               </div>
-            </div>
 
-            <p style={{ color: "#64748b" }}>
-              Showing {historicalPrices.length} records for period: <strong>{period}</strong>
-            </p>
-
-            <h3>OHLCV Data (Open, High, Low, Close, Volume)</h3>
-
-            {historicalPrices.length > 0 ? (
-              <div style={{ overflowX: "auto" }}>
-                <table border="1" cellPadding="10">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Open</th>
-                      <th>High</th>
-                      <th>Low</th>
-                      <th>Close</th>
-                      <th>Volume</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {historicalPrices.map((item) => (
-                      <tr key={item.date}>
-                        <td>{item.date}</td>
-                        <td>{item.open}</td>
-                        <td style={{ color: "#16a34a" }}>{item.high}</td>
-                        <td style={{ color: "#dc2626" }}>{item.low}</td>
-                        <td style={{ fontWeight: "600" }}>{item.close}</td>
-                        <td>{item.volume}</td>
+              {filteredPrices.length > 0 ? (
+                <div className="table-scroll">
+                  <table className="research-table">
+                    <thead>
+                      <tr>
+                        <th>Trading Date</th>
+                        <th>Open</th>
+                        <th>High</th>
+                        <th>Low</th>
+                        <th>Close</th>
+                        <th>Volume</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {filteredPrices.map((item) => (
+                        <tr key={item.date}>
+                          <td>{item.date}</td>
+                          <td>{item.open}</td>
+                          <td>{item.high}</td>
+                          <td>{item.low}</td>
+                          <td className="close-value">{item.close}</td>
+                          <td>{item.volume}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="empty-data">
+                  <span>▤</span>
+                  <h3>No historical sample data available</h3>
+                  <p>
+                    Historical sample records are currently available only
+                    for INFY.
+                  </p>
+                </div>
+              )}
+
+              <div className="table-footer">
+                <span>{filteredPrices.length} records available</span>
+                <span>Source: Illustrative Module 2 sample data</span>
               </div>
-            ) : (
-              <p style={{ color: "#94a3b8" }}>No historical records available for this period.</p>
-            )}
-          </div>
 
-          <div className="financial-statements">
-            <h2>Financial Statements</h2>
+              <div className="analysis-action">
+                <div>
+                  <h3>Ready to analyze this stock?</h3>
+                  <p>
+                    Use technical indicators and trend analysis to explore
+                    historical market behaviour.
+                  </p>
+                </div>
 
-            <label style={{ marginRight: "8px", fontWeight: "600" }}>Select Statement: </label>
-            <select
-              value={statement}
-              onChange={(e) => setStatement(e.target.value)}
-            >
-              <option value="Income Statement">Income Statement</option>
-              <option value="Balance Sheet">Balance Sheet</option>
-              <option value="Cash Flow Statement">Cash Flow Statement</option>
-            </select>
+                <button
+                  className="analysis-button"
+                  onClick={handleTechnicalAnalysis}
+                >
+                  Open Technical Analysis <span>→</span>
+                </button>
+              </div>
+            </section>
 
-            <h3>{statement}</h3>
+            <section className="research-section">
+              <div className="section-heading section-heading-responsive">
+                <div>
+                  <p className="eyebrow">COMPANY FUNDAMENTALS</p>
+                  <h2>Financial Statements</h2>
+                  <p>Explore the available financial metrics.</p>
+                </div>
 
-            {unavailableStatements.includes(selectedStock.symbol) ? (
-              <p>
-                Financial statement data is currently unavailable for{" "}
-                {selectedStock.name}.
-              </p>
-            ) : (
-              <>
-                <table border="1" cellPadding="10">
-                  <thead>
-                    <tr>
-                      <th>Financial Metric</th>
-                      <th>Value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {financialStatements[statement].map((item) => (
-                      <tr key={item.label}>
-                        <td>{item.label}</td>
-                        <td style={{ fontWeight: "600" }}>{item.value}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p style={{ color: "#64748b", fontSize: "12px", marginTop: "10px" }}>
-                  Illustrative statement overview for financial modeling and multi-agent synthesis.
-                </p>
-              </>
-            )}
-          </div>
+                <select
+                  className="period-select statement-select"
+                  value={statement}
+                  onChange={(e) => setStatement(e.target.value)}
+                  aria-label="Select financial statement"
+                >
+                  {Object.keys(financialStatements).map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="data-metadata">
-            <h2>Data Source & Validation (Pandas Engine)</h2>
+              {unavailableStatements.includes(selectedStock.symbol) ? (
+                <div className="empty-data">
+                  <span>▤</span>
+                  <h3>Financial data unavailable</h3>
+                  <p>
+                    Financial statement data is currently unavailable for
+                    {` ${selectedStock.name}`}.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="table-scroll">
+                    <table className="research-table financial-table">
+                      <thead>
+                        <tr>
+                          <th>Financial Metric</th>
+                          <th>Value</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {financialStatements[statement].map((item) => (
+                          <tr key={item.label}>
+                            <td>{item.label}</td>
+                            <td className="close-value">{item.value}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="sample-note">
+                    These are illustrative sample values. Actual financial
+                    data is not connected yet.
+                  </p>
+                </>
+              )}
+            </section>
 
-            <p><strong>Data Provider:</strong> {selectedStock.dataSource || "Alpha Vantage (Primary) / yfinance"}</p>
-            <p><strong>Retrieved At:</strong> {selectedStock.lastUpdated ? new Date(selectedStock.lastUpdated).toLocaleString() : "Real-time"}</p>
-            <p>
-              <strong>Latest Trading Date:</strong>{" "}
-              {historicalPrices.length > 0 ? historicalPrices[0].date : "Recent"}
-            </p>
-            <p>
-              <strong>Data Status:</strong>{" "}
-              <span style={{ color: allValid ? "#16a34a" : "#dc2626", fontWeight: "bold" }}>
-                {allValid ? "All Pandas validation checks passed (Clean dataset)" : "Some validation checks failed"}
-              </span>
-            </p>
+            <section className="research-section validation-section">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">DATA QUALITY</p>
+                  <h2>Data Source & Validation</h2>
+                  <p>Review the source information and validation checks.</p>
+                </div>
 
-            <h3>Data Validation Results</h3>
-            <ul>
-              {validationChecks.map((check) => (
-                <li key={check.label}>
-                  {check.label}:{" "}
-                  <strong style={{ color: check.passed ? "#16a34a" : "#dc2626" }}>
-                    {check.passed ? "Passed" : "Failed"}
+                <span className={`validation-status ${allValid ? "passed" : "failed"}`}>
+                  {allValid ? "✓ All checks passed" : "⚠ Checks need attention"}
+                </span>
+              </div>
+
+              <div className="metadata-grid">
+                <div>
+                  <span>Data Provider</span>
+                  <strong>Alpha Vantage (planned)</strong>
+                </div>
+                <div>
+                  <span>Retrieved At</span>
+                  <strong>Sample timestamp (demo)</strong>
+                </div>
+                <div>
+                  <span>Latest Trading Date</span>
+                  <strong>
+                    {filteredPrices.length > 0
+                      ? filteredPrices[0].date
+                      : "No trading records available"}
                   </strong>
-                </li>
-              ))}
-            </ul>
+                </div>
+              </div>
 
-            <p style={{ color: "#64748b", fontSize: "12px", marginTop: "10px" }}>
-              Automated validation pipeline checks missing fields, duplicate timestamps, OHLC bound consistency, and stores validated records in PostgreSQL.
+              <h3 className="validation-title">Validation Results</h3>
+
+              <div className="validation-grid">
+                {validationChecks.map((check) => (
+                  <div className="validation-item" key={check.label}>
+                    <span>{check.label}</span>
+                    <strong className={check.passed ? "check-passed" : "check-failed"}>
+                      {check.passed ? "✓ Passed" : "✕ Failed"}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+
+              <p className="sample-note">
+                Validation is currently performed on illustrative sample
+                data in the frontend.
+              </p>
+            </section>
+          </>
+        )}
+
+        {!selectedStock && (
+          <section className="research-empty-state">
+            <div className="empty-search-icon">⌕</div>
+            <h2>Start your stock research</h2>
+            <p>
+              Search for a company above or select one of the popular stock
+              symbols to explore its available information.
             </p>
-          </div>
-        </>
-      )}
+          </section>
+        )}
+
+        <footer className="research-footer">
+          Market Research AI · Stock Research Workspace
+        </footer>
+      </main>
     </div>
   );
 }

@@ -1,22 +1,26 @@
-import { useEffect, useState } from "react";
+
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
+import "./ResearchHistory.css";
 
 function ResearchHistory() {
   const navigate = useNavigate();
+
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
 
   const fetchHistory = async () => {
-    setLoading(true);
-    setError("");
     try {
+      setLoading(true);
+      setError("");
+
       const response = await api.get("/research-history");
-      setHistory(response.data || []);
-    } catch (err) {
-      console.error("Error fetching research history:", err);
+      setHistory(Array.isArray(response.data) ? response.data : []);
+    } catch (error) {
+      console.error("Error fetching research history:", error);
       setError("Unable to load research history. Please try again.");
     } finally {
       setLoading(false);
@@ -27,142 +31,181 @@ function ResearchHistory() {
     fetchHistory();
   }, []);
 
-  const handleDelete = async (id, e) => {
-    e.stopPropagation();
-    try {
-      await api.delete(`/research-history/${id}`);
-      setHistory(history.filter((item) => item.id !== id));
-      setMessage("Item removed from history.");
-      setTimeout(() => setMessage(""), 3000);
-    } catch (err) {
-      console.error("Delete history error:", err);
-      alert("Could not delete history record");
-    }
-  };
+  const filteredHistory = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
 
-  const handleClearAll = async () => {
-    if (!window.confirm("Are you sure you want to clear your entire research history?")) return;
-    try {
-      await api.delete("/research-history");
-      setHistory([]);
-      setMessage("All research history cleared.");
-      setTimeout(() => setMessage(""), 3000);
-    } catch (err) {
-      console.error("Clear all error:", err);
-      alert("Could not clear history");
-    }
-  };
+    if (!term) return history;
 
-  const handleOpenStock = (ticker) => {
-    if (!ticker) return;
-    navigate(`/stock-research?ticker=${encodeURIComponent(ticker)}`);
+    return history.filter(
+      (item) =>
+        item.company_name?.toLowerCase().includes(term) ||
+        item.stock_symbol?.toLowerCase().includes(term)
+    );
+  }, [history, searchTerm]);
+
+  const formatDate = (date) => {
+    if (!date) return "Date unavailable";
+
+    const parsedDate = new Date(date);
+
+    if (Number.isNaN(parsedDate.getTime())) {
+      return "Date unavailable";
+    }
+
+    return parsedDate.toLocaleString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
   };
 
   return (
-    <div className="history-container">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+    <div className="history-page">
+      <header className="history-topbar">
+        <div className="history-brand">
+          <div className="history-brand-icon">M</div>
+          <span>Market Research AI</span>
+        </div>
+
         <button
-          className="back-button"
+          className="history-back-button"
           onClick={() => navigate("/dashboard")}
         >
-          ← Back to Dashboard
+          ← Dashboard
         </button>
+      </header>
 
-        {history.length > 0 && (
-          <button
-            onClick={handleClearAll}
-            style={{
-              background: "#ef4444",
-              color: "#ffffff",
-              border: "none",
-              padding: "8px 16px",
-              borderRadius: "8px",
-              cursor: "pointer",
-              fontWeight: "600",
-              fontSize: "13px"
-            }}
-          >
-            Clear All History
-          </button>
-        )}
-      </div>
+      <main className="history-main">
+        <section className="history-hero">
+          <div>
+            <span className="history-eyebrow">YOUR WORKSPACE</span>
+            <h1>Research History</h1>
+            <p>
+              Keep track of the companies you have researched and
+              revisit your research activity.
+            </p>
+          </div>
 
-      <div className="history-header">
-        <h1>Research History</h1>
-        <p>Track and revisit your past stock analysis activities (Isolated per user account).</p>
-      </div>
+          <div className="history-hero-icon">↗</div>
+        </section>
 
-      {message && (
-        <div style={{ marginBottom: "16px", padding: "10px 14px", background: "#1e293b", border: "1px solid #3b82f6", borderRadius: "8px", color: "#93c5fd", fontSize: "14px" }}>
-          {message}
-        </div>
-      )}
+        <section className="history-stats">
+          <div className="history-stat-card">
+            <div className="history-stat-icon">▤</div>
+            <div>
+              <span>Total Research Records</span>
+              <h2>{history.length}</h2>
+            </div>
+          </div>
 
-      <div className="history-content">
-        {loading ? (
-          <p className="history-message">Loading research history...</p>
-        ) : error ? (
-          <p className="history-error">{error}</p>
-        ) : history.length === 0 ? (
-          <div className="history-empty">
-            <h3>No Research History Yet</h3>
-            <p>Your researched companies will appear here whenever you search stocks.</p>
-            <button onClick={() => navigate("/stock-research")}>
-              Start Researching
+          <div className="history-stat-card">
+            <div className="history-stat-icon">⌕</div>
+            <div>
+              <span>Matching Records</span>
+              <h2>{filteredHistory.length}</h2>
+            </div>
+          </div>
+        </section>
+
+        <section className="history-content">
+          <div className="history-section-heading">
+            <div>
+              <h2>Previous Research</h2>
+              <p>Browse your saved research activity.</p>
+            </div>
+
+            <button
+              className="history-refresh-button"
+              onClick={fetchHistory}
+              disabled={loading}
+            >
+              ↻ {loading ? "Loading..." : "Refresh"}
             </button>
           </div>
-        ) : (
-          <div className="history-list">
-            {history.map((item) => {
-              const symbol = item.stock_symbol || item.ticker_symbol || "UNKNOWN";
-              return (
-                <div
-                  className="history-item"
-                  key={item.id}
-                  onClick={() => handleOpenStock(symbol)}
-                  style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}
-                  title="Click to view full research & financial details"
-                >
-                  <div>
-                    <h3>{item.company_name || symbol}</h3>
-                    <p className="history-symbol">
-                      Stock Symbol: <strong>{symbol}</strong>
-                      {item.analysis_period && ` • Period: ${item.analysis_period}`}
-                    </p>
+
+          {!loading && !error && history.length > 0 && (
+            <div className="history-search">
+              <span>⌕</span>
+              <input
+                type="text"
+                placeholder="Search by company name or stock symbol..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+          )}
+
+          {loading ? (
+            <div className="history-state">
+              <div className="history-spinner"></div>
+              <h3>Loading your research...</h3>
+              <p>Please wait while we retrieve your records.</p>
+            </div>
+          ) : error ? (
+            <div className="history-state">
+              <div className="history-state-icon">!</div>
+              <h3>Something went wrong</h3>
+              <p>{error}</p>
+              <button onClick={fetchHistory}>Try Again</button>
+            </div>
+          ) : history.length === 0 ? (
+            <div className="history-state">
+              <div className="history-state-icon">▤</div>
+              <h3>No Research History Yet</h3>
+              <p>
+                Your researched companies will appear here when
+                research records are available.
+              </p>
+              <button onClick={() => navigate("/stock-research")}>
+                Start Researching →
+              </button>
+            </div>
+          ) : filteredHistory.length === 0 ? (
+            <div className="history-state">
+              <div className="history-state-icon">⌕</div>
+              <h3>No Matching Records</h3>
+              <p>Try another company name or stock symbol.</p>
+              <button onClick={() => setSearchTerm("")}>
+                Clear Search
+              </button>
+            </div>
+          ) : (
+            <div className="history-list">
+              {filteredHistory.map((item) => (
+                <article className="history-item" key={item.id}>
+                  <div className="history-company-icon">
+                    {item.stock_symbol?.charAt(0)?.toUpperCase() || "S"}
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: "20px" }}>
-                    <div className="history-date">
-                      <span>Research Date</span>
-                      <p>
-                        {item.created_at
-                          ? new Date(item.created_at).toLocaleString()
-                          : "Recently"}
-                      </p>
-                    </div>
-
-                    <button
-                      onClick={(e) => handleDelete(item.id, e)}
-                      style={{
-                        background: "transparent",
-                        color: "#ef4444",
-                        border: "1px solid #ef4444",
-                        borderRadius: "6px",
-                        padding: "6px 10px",
-                        fontSize: "12px",
-                        cursor: "pointer"
-                      }}
-                      title="Remove this research entry"
-                    >
-                      Delete
-                    </button>
+                  <div className="history-company-details">
+                    <h3>{item.company_name || "Unknown Company"}</h3>
+                    <span className="history-symbol">
+                      {item.stock_symbol || "Symbol unavailable"}
+                    </span>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+
+                  <div className="history-record-status">
+                    <span className="history-status-dot"></span>
+                    Research Record
+                  </div>
+
+                  <div className="history-date">
+                    <span>RESEARCH DATE</span>
+                    <p>{formatDate(item.created_at)}</p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <footer className="history-footer">
+          <span>Market Research AI</span>
+          <span>Your research activity, organized in one place.</span>
+        </footer>
+      </main>
     </div>
   );
 }

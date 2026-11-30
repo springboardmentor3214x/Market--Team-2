@@ -21,6 +21,7 @@ class RiskAnalysisRequest(BaseModel):
 
 class RiskAnalysisResponse(BaseModel):
     ticker: str
+    company_name: Optional[str] = None
 
     risk_level: Literal[
         "low", "moderate", "high", "very_high", "undetermined"
@@ -28,7 +29,11 @@ class RiskAnalysisResponse(BaseModel):
 
     historical_volatility: Optional[float] = None
     maximum_drawdown: Optional[float] = None
+    volatility_period: Optional[str] = None
+    observations_count: Optional[int] = None
 
+    financial_risks: List[str] = Field(default_factory=list)
+    sector_risks: List[str] = Field(default_factory=list)
     major_risks: List[str] = Field(default_factory=list)
     alternative_scenarios: List[str] = Field(default_factory=list)
 

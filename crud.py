@@ -390,3 +390,21 @@ def get_company_financial_statements(
     if statement_type:
         query = query.filter(models.FinancialStatement.statement_type == statement_type.upper().strip())
     return query.order_by(models.FinancialStatement.period_ending.desc()).all()
+
+
+# Re-export Module 3 CRUD helpers for unified access via `import crud`
+from backend.app.crud.crud_module3 import (  # noqa: E402, F401
+    create_research_task,
+    get_research_task,
+    get_user_research_tasks,
+    update_task_status,
+    upsert_agent_result,
+    get_agent_result,
+    get_all_agent_results,
+    save_source_document,
+    bulk_save_source_documents,
+    get_task_sources,
+    save_research_report,
+    get_research_report,
+    get_full_research_bundle,
+)

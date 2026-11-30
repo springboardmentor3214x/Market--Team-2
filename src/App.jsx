@@ -1,23 +1,28 @@
+
 import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
 
 import Register from "./pages/Register";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
+
 import Watchlist from "./pages/Watchlist";
 import Preferences from "./pages/Preferences";
 import ResearchHistory from "./pages/ResearchHistory";
+
 import StockResearch from "./pages/StockResearch";
 
 import ProtectedRoute from "./components/ProtectedRoute";
+import TechnicalAnalysis from "./pages/TechnicalAnalysis";
+import NewsAnalysis from "./pages/NewsAnalysis";
+import FundamentalAnalysis from "./pages/FundamentalAnalysis";
+import RiskAnalysis from "./pages/RiskAnalysis";
 
 function NotFound() {
   return (
-    <div style={{ textAlign: "center", marginTop: "100px", color: "#f3f4f6" }}>
+    <div style={{ textAlign: "center", marginTop: "100px" }}>
       <h1>404 - Page Not Found</h1>
-      <p style={{ color: "#9ca3af", margin: "16px 0" }}>The page you are looking for does not exist.</p>
-      <Link to="/dashboard" style={{ color: "#38bdf8", textDecoration: "underline" }}>
-        Go to Dashboard
-      </Link>
+      <p>The page you are looking for does not exist.</p>
+      <Link to="/dashboard">Go to Dashboard</Link>
     </div>
   );
 }
@@ -78,6 +83,44 @@ function App() {
             </ProtectedRoute>
           }
         />
+        {/* Module 4 Route */}
+        <Route
+          path="/technical-analysis"
+          element={
+            <ProtectedRoute>
+              <TechnicalAnalysis />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Module 5 Route */}
+        <Route
+          path="/news-analysis"
+          element={
+            <ProtectedRoute>
+              <NewsAnalysis />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Module 3 Fundamental & Risk Routes */}
+        <Route
+          path="/fundamental-analysis"
+          element={
+            <ProtectedRoute>
+              <FundamentalAnalysis />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/risk-analysis"
+          element={
+            <ProtectedRoute>
+              <RiskAnalysis />
+            </ProtectedRoute>
+          }
+        />
+
 
         {/* 404 Route */}
         <Route path="*" element={<NotFound />} />

@@ -218,14 +218,26 @@ class FundamentalAgentService:
             "This will be integrated in the consolidated multi-agent report."
         )
 
+        signal = _determine_signal(net_margin, roe, debt_to_assets)
+
         return FundamentalAnalysisResponse(
             ticker=request.ticker,
             company_name=request.company_name,
+            signal=signal,
+            revenue=request.revenue,
+            net_income=request.net_income,
+            total_assets=request.total_assets,
+            total_debt=request.total_debt,
+            shareholders_equity=request.shareholders_equity,
             profitability_summary=profitability_summary,
             financial_stability=financial_stability,
             pe_ratio=final_pe,
             pb_ratio=final_pb,
             roe=final_roe_pct,
+            net_margin_pct=round(net_margin * 100, 2) if net_margin is not None else None,
+            debt_to_assets=round(debt_to_assets, 4) if debt_to_assets is not None else None,
+            debt_to_equity=round(debt_to_equity, 4) if debt_to_equity is not None else None,
+            asset_turnover=round(asset_turnover, 4) if asset_turnover is not None else None,
             historical_comparison=historical_note,
             peer_comparison=peer_note,
             warnings=warnings,
@@ -266,85 +278,125 @@ def _safe_get(data: dict, *keys) -> Optional[float]:
     return None
 
 
+def _normalize_yf_symbol(ticker: str) -> str:
+    clean = ticker.upper().strip()
+    if "." not in clean and clean in {"INFY", "TCS", "RELIANCE", "HDFCBANK", "TATAMOTORS"}:
+        return f"{clean}.NS"
+    return clean
+
+
+def _extract_latest_yf_statement(df) -> dict:
+    """Extracts the most recent column from a yfinance financial statement DataFrame."""
+    if df is None or getattr(df, "empty", True):
+        return {}
+    latest_col = df.columns[0]
+    series = df[latest_col].dropna()
+    return {str(k): float(v) for k, v in series.items() if v is not None}
+
+
 def run_fundamental_from_db(
     db,                 # sqlalchemy.orm.Session
-    ticker: str
+    ticker: str,
+    auto_fetch: bool = True,
 ) -> FundamentalAnalysisResponse:
     """
-    Fully automatic DB-driven fundamental analysis.
+    Fully automatic DB-driven fundamental analysis (with optional live yfinance fallback).
 
     Flow:
       1. Fetch StockMetadata  → company name, P/E, market cap (from stock_metadata table)
       2. Fetch FinancialStatement JSONB rows → income & balance sheet data
-      3. Extract financial values using flexible key lookup
-      4. Derive P/B from market_cap ÷ equity when not stored directly
-      5. Build FundamentalAnalysisRequest and run existing analyze()
-      6. Return FundamentalAnalysisResponse with real calculated values
+      3. If missing in DB and auto_fetch=True, retrieve from yfinance
+      4. Extract financial values using flexible key lookup
+      5. Derive P/B from market_cap ÷ equity when not stored directly
+      6. Build FundamentalAnalysisRequest and run existing analyze()
     """
     from backend.app.models.market_data import StockMetadata
 
     # Root-level FinancialStatement uses database.Base (Module 2 work)
     from models import FinancialStatement
 
-    ticker      = ticker.upper().strip()
+    ticker = ticker.upper().strip()
+    yf_symbol = _normalize_yf_symbol(ticker)
+    candidate_tickers = list(dict.fromkeys([ticker, yf_symbol, ticker.split(".")[0]]))
     limitations = []
 
     # ── Step 1: Company metadata ──────────────────────────────────────────────
-    meta         = db.query(StockMetadata).filter(StockMetadata.ticker == ticker).first()
-    company_name = meta.name    if meta else ticker
-    pe_ratio     = float(meta.pe_ratio)    if (meta and meta.pe_ratio)    else None
-    market_cap   = float(meta.market_cap)  if (meta and meta.market_cap)  else None
+    meta = None
+    if db is not None:
+        meta = db.query(StockMetadata).filter(StockMetadata.ticker.in_(candidate_tickers)).first()
 
-    if not meta:
+    company_name = meta.name if (meta and meta.name) else None
+    pe_ratio = float(meta.pe_ratio) if (meta and meta.pe_ratio) else None
+    market_cap = float(meta.market_cap) if (meta and meta.market_cap) else None
+    pb_ratio = None
+
+    # ── Step 2: Income Statement (most recent period) ─────────────────────────
+    income_row = None
+    balance_row = None
+    if db is not None:
+        income_row = (
+            db.query(FinancialStatement)
+            .filter(
+                FinancialStatement.ticker_symbol.in_(candidate_tickers),
+                FinancialStatement.statement_type == "INCOME_STATEMENT"
+            )
+            .order_by(FinancialStatement.period_ending.desc())
+            .first()
+        )
+        balance_row = (
+            db.query(FinancialStatement)
+            .filter(
+                FinancialStatement.ticker_symbol.in_(candidate_tickers),
+                FinancialStatement.statement_type == "BALANCE_SHEET"
+            )
+            .order_by(FinancialStatement.period_ending.desc())
+            .first()
+        )
+
+    income_data = dict(income_row.statement_data) if income_row else {}
+    balance_data = dict(balance_row.statement_data) if balance_row else {}
+
+    # ── Step 3: Live yfinance fallback if DB lacks metadata or statements ─────
+    if auto_fetch and (not meta or not income_data or not balance_data):
+        try:
+            import yfinance as yf
+            t_obj = yf.Ticker(yf_symbol)
+            info = t_obj.info or {}
+            if not info and yf_symbol != ticker:
+                t_obj = yf.Ticker(ticker)
+                info = t_obj.info or {}
+            if not company_name:
+                company_name = info.get("longName") or info.get("shortName")
+            if pe_ratio is None and info.get("trailingPE") is not None:
+                pe_ratio = float(info["trailingPE"])
+            if market_cap is None and info.get("marketCap") is not None:
+                market_cap = float(info["marketCap"])
+            if pb_ratio is None and info.get("priceToBook") is not None:
+                pb_ratio = float(info["priceToBook"])
+            if not income_data:
+                income_data = _extract_latest_yf_statement(t_obj.financials)
+            if not balance_data:
+                balance_data = _extract_latest_yf_statement(t_obj.balance_sheet)
+        except Exception:
+            pass
+
+    if not meta and not company_name:
         limitations.append(
             f"No company metadata found for {ticker}. "
             "Run POST /stocks/fetch/{ticker} first to populate the database."
         )
-
-    if pb_ratio is None and market_cap and equity:
-        limitations,append(
-            "P/B ratio could not be calculated reliabli - "
-            "unit mismatch between market_cap and equity values in DB"
-        )
-
-    # ── Step 2: Income Statement (most recent period) ─────────────────────────
-    income_row = (
-        db.query(FinancialStatement)
-        .filter(
-            FinancialStatement.ticker_symbol == ticker,
-            FinancialStatement.statement_type == "INCOME_STATEMENT"
-        )
-        .order_by(FinancialStatement.period_ending.desc())
-        .first()
-    )
-    income_data = income_row.statement_data if income_row else {}
-
-    if not income_row:
+    if not income_data:
         limitations.append(
-            "No income statement found in DB. "
+            "No income statement found in DB or live feed. "
             "Run the Module 2 market data fetch to populate financial statements."
         )
-
-    # ── Step 3: Balance Sheet (most recent period) ────────────────────────────
-    balance_row = (
-        db.query(FinancialStatement)
-        .filter(
-            FinancialStatement.ticker_symbol == ticker,
-            FinancialStatement.statement_type == "BALANCE_SHEET"
-        )
-        .order_by(FinancialStatement.period_ending.desc())
-        .first()
-    )
-    balance_data = balance_row.statement_data if balance_row else {}
-
-    if not balance_row:
+    if not balance_data:
         limitations.append(
-            "No balance sheet found in DB. "
+            "No balance sheet found in DB or live feed. "
             "Run the Module 2 market data fetch to populate financial statements."
         )
 
     # ── Step 4: Extract values with flexible key lookup ───────────────────────
-    # yfinance uses different key names depending on the ticker type (US vs Indian)
     revenue = _safe_get(
         income_data,
         "Total Revenue", "totalRevenue", "Revenue"
@@ -371,17 +423,21 @@ def run_fundamental_from_db(
         "Total Stockholder Equity", "stockholdersEquity"
     )
 
-    # ── Step 5: Derive P/B ratio from market_cap ÷ equity ────────────────────
-    pb_ratio = None
-    if market_cap and equity and equity > 0:
+    # ── Step 5: Derive P/B ratio from market_cap ÷ equity when needed ─────────
+    if pb_ratio is None and market_cap and equity and equity > 0:
         raw_pb = market_cap / equity
         if 0.1 <= raw_pb <= 108:
             pb_ratio = round(raw_pb, 4)
+        else:
+            limitations.append(
+                "P/B ratio could not be calculated reliably — "
+                "unit mismatch between market_cap and equity values in DB."
+            )
 
     # ── Step 6: Build request and run existing analyze() ─────────────────────
     request = FundamentalAnalysisRequest(
         ticker=ticker,
-        company_name=company_name,
+        company_name=company_name or ticker,
         revenue=revenue,
         net_income=net_income,
         total_assets=total_assets,
@@ -392,8 +448,5 @@ def run_fundamental_from_db(
     )
 
     response = fundamental_agent.analyze(request)
-
-    # Append DB-sourced limitations to agent-generated ones
     response.data_limitations.extend(limitations)
-
     return response
