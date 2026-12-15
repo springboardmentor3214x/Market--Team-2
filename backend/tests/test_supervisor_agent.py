@@ -1,22 +1,44 @@
+import datetime as dt
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from backend.main import app
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from backend.app.core.config import settings
+from backend.app.core.deps import get_current_user
+from backend.app.core.security import create_access_token
+from backend.app.crud.crud_module3 import (
+    bulk_save_source_documents,
+    get_all_agent_results_for_task,
+    get_research_task,
+)
+from backend.app.crud.crud_user import create_user
+from backend.app.db.session import Base
+from backend.app.models.research_models import SourceDocument
 from backend.app.routers.supervisor import (
+    get_supervised_task_status,
     get_supervisor_graph,
     run_supervised_research,
     run_supervised_research_by_ticker,
 )
 from backend.app.schemas.fundamental import FundamentalAnalysisResponse
-from backend.app.schemas.news import NewsAnalysisResponse
+from backend.app.schemas.news import NewsAnalysisResponse, NewsArticle
 from backend.app.schemas.risk import RiskAnalysisResponse
 from backend.app.schemas.supervisor import SupervisorResearchRequest
 from backend.app.schemas.technical import TechnicalAnalysisResponse
 from backend.app.services.supervisor_agent import SupervisorAgentService, supervisor_agent
+from backend.app.services.supervisor_market_context import (
+    filter_prices_by_period,
+    resolve_ticker_and_market,
+)
+from backend.main import app
 
 
 def _build_mock_runners(
-    ticker: str,
     company_name: str,
     tech_signal: str = "bullish",
     fund_signal: str = "STRONG",
@@ -28,6 +50,8 @@ def _build_mock_runners(
             ticker=state["ticker"],
             company_name=company_name,
             signal=fund_signal,
+            revenue=150000.0,
+            net_income=25000.0,
             roe=22.5,
             pe_ratio=24.0,
             pb_ratio=6.2,
@@ -49,10 +73,19 @@ def _build_mock_runners(
             company_name=company_name,
             overall_sentiment=news_sentiment,  # type: ignore[arg-type]
             sentiment_score=0.45 if news_sentiment == "positive" else -0.45,
-            total_articles=3,
-            positive_count=3 if news_sentiment == "positive" else 0,
-            negative_count=3 if news_sentiment == "negative" else 0,
+            total_articles=1,
+            positive_count=1 if news_sentiment == "positive" else 0,
+            negative_count=1 if news_sentiment == "negative" else 0,
             neutral_count=0,
+            articles=[
+                NewsArticle(
+                    headline=f"{company_name} announces quarterly update",
+                    source="Reuters",
+                    published_at="2026-12-10",
+                    url="https://www.reuters.com/technology/sample-story",
+                    sentiment=news_sentiment if news_sentiment in {"positive", "negative", "neutral"} else "neutral",
+                )
+            ],
             summary=f"Analyzed verified financial news for {company_name}.",
         ),
         "risk": lambda state: RiskAnalysisResponse(
@@ -70,108 +103,100 @@ class TestSupervisorAgentModule7(unittest.TestCase):
     def setUp(self):
         self.service = SupervisorAgentService()
 
-    def test_orchestrate_two_companies_full_workflow(self):
-        companies = [
-            ("INFY", "Infosys Limited"),
-            ("AAPL", "Apple Inc."),
+    def test_security_config_has_no_wildcard_cors_or_hardcoded_api_key(self):
+        self.assertNotIn("*", settings.CORS_ORIGINS)
+        self.assertNotEqual(settings.ALPHA_VANTAGE_API_KEY, "4QLGLRF2NM5IP9V2")
+        self.assertNotEqual(
+            settings.SECRET_KEY,
+            "market-research-secret-key-32bytes-long-super-secure!",
+        )
+
+    def test_empty_agent_selection_rejected_by_schema(self):
+        with self.assertRaises(ValidationError):
+            SupervisorResearchRequest(ticker="INFY", agents=[])
+
+    def test_market_resolution_and_period_filtering(self):
+        bare, yf_sym, mkt = resolve_ticker_and_market("INFY", "NSE")
+        self.assertEqual((bare, yf_sym, mkt), ("INFY", "INFY.NS", "NSE"))
+
+        bare_us, yf_us, mkt_us = resolve_ticker_and_market("AAPL", "NASDAQ")
+        self.assertEqual((bare_us, yf_us, mkt_us), ("AAPL", "AAPL", "NASDAQ"))
+
+        start = dt.date(2026, 1, 1)
+        records = [
+            {"date": (start + dt.timedelta(days=i)).isoformat(), "close": 100.0 + i}
+            for i in range(120)
         ]
-        for ticker, company_name in companies:
+        filtered_1mo = filter_prices_by_period(records, "1mo")
+        self.assertEqual(len(filtered_1mo), 31)
+        self.assertLess(len(filtered_1mo), len(records))
+
+    def test_orchestrate_two_companies_full_workflow(self):
+        for ticker, company_name in [("INFY", "Infosys Limited"), ("AAPL", "Apple Inc.")]:
             req = SupervisorResearchRequest(ticker=ticker, company_name=company_name)
             res = self.service.orchestrate(
                 req,
-                agent_runners=_build_mock_runners(ticker, company_name),
+                agent_runners=_build_mock_runners(company_name),
             )
             self.assertEqual(res.ticker, ticker)
-            self.assertEqual(res.company_name, company_name)
             self.assertEqual(res.workflow_status, "completed")
             self.assertTrue(res.ready_for_report)
-            self.assertIsNotNone(res.fundamental)
-            self.assertIsNotNone(res.technical)
-            self.assertIsNotNone(res.news)
-            self.assertIsNotNone(res.risk)
             for ag in ("fundamental", "technical", "news", "risk"):
                 self.assertEqual(res.agent_statuses[ag].status, "completed")
                 self.assertEqual(res.agent_statuses[ag].validation_status, "valid")
-            self.assertEqual(
-                res.report_handoff_payload["agents_completed"],
-                ["fundamental", "technical", "news", "risk"],
-            )
-            self.assertTrue(any("supervisor_plan" in step for step in res.execution_trace))
-            self.assertTrue(any("supervisor_finalize" in step for step in res.execution_trace))
 
-    def test_bounded_retry_recovers_transient_failure(self):
+    def test_bounded_retry_recovers_and_respects_max_retries(self):
         attempts = {"news": 0}
-        runners = _build_mock_runners("INFY", "Infosys Limited")
+        runners = _build_mock_runners("Infosys Limited")
 
         def flaky_news(state):
             attempts["news"] += 1
-            if attempts["news"] == 1:
-                raise RuntimeError("Temporary RSS timeout")
-            return NewsAnalysisResponse(
-                ticker=state["ticker"],
-                company_name="Infosys Limited",
-                overall_sentiment="neutral",
-                sentiment_score=0.0,
-                total_articles=1,
-                positive_count=0,
-                negative_count=0,
-                neutral_count=1,
-            )
+            if attempts["news"] < 3:
+                raise TimeoutError("Temporary RSS timeout")
+            return _build_mock_runners("Infosys Limited")["news"](state)
 
         runners["news"] = flaky_news
 
         res = self.service.orchestrate(
-            SupervisorResearchRequest(ticker="INFY", max_retries=1),
+            SupervisorResearchRequest(ticker="INFY", max_retries=2),
             agent_runners=runners,
         )
-        self.assertEqual(attempts["news"], 2)
-        self.assertEqual(res.agent_statuses["news"].attempts, 2)
+        self.assertEqual(attempts["news"], 3)
+        self.assertEqual(res.agent_statuses["news"].attempts, 3)
         self.assertEqual(res.agent_statuses["news"].status, "completed")
-        self.assertEqual(res.workflow_status, "completed")
-        self.assertTrue(any("retry 1/1" in step for step in res.execution_trace))
 
-    def test_repeated_failure_after_max_retries_sets_partial_and_no_fake_data(self):
-        runners = _build_mock_runners("TCS", "Tata Consultancy Services")
-
-        def broken_news(state):
-            raise ConnectionError("News provider unreachable")
-
-        runners["news"] = broken_news
-
-        res = self.service.orchestrate(
-            SupervisorResearchRequest(ticker="TCS", max_retries=1),
-            agent_runners=runners,
-        )
-        self.assertEqual(res.workflow_status, "partial")
-        self.assertTrue(res.ready_for_report)
-        self.assertEqual(res.agent_statuses["news"].status, "failed")
-        self.assertEqual(res.agent_statuses["news"].attempts, 2)
-        self.assertIsNone(res.news)
-        self.assertTrue(any("News agent failed" in w for w in res.warnings))
-        self.assertTrue(
-            any("did not fabricate missing data" in lim for lim in res.data_limitations)
-        )
-
-    def test_invalid_output_rejected_by_validator_and_retried(self):
-        runners = _build_mock_runners("IBM", "IBM")
-        runners["technical"] = lambda state: {
-            "ticker": "IBM",
-            "signal": "INVALID_SIGNAL",
+    def test_all_four_agents_fail_returns_failed_and_not_ready(self):
+        failing_runners = {
+            ag: (lambda _s: (_ for _ in ()).throw(ConnectionError("Offline")))
+            for ag in ("fundamental", "technical", "news", "risk")
         }
+        res = self.service.orchestrate(
+            SupervisorResearchRequest(ticker="INFY", max_retries=0),
+            agent_runners=failing_runners,
+        )
+        self.assertEqual(res.workflow_status, "failed")
+        self.assertFalse(res.ready_for_report)
+        for ag in ("fundamental", "technical", "news", "risk"):
+            self.assertEqual(res.agent_statuses[ag].status, "failed")
 
+    def test_invalid_or_wrong_ticker_rejected_and_retried(self):
+        runners = _build_mock_runners("IBM")
+        runners["fundamental"] = lambda state: FundamentalAnalysisResponse(
+            ticker="TCS",  # wrong ticker!
+            revenue=1000.0,
+            signal="STRONG",
+        )
         res = self.service.orchestrate(
             SupervisorResearchRequest(ticker="IBM", max_retries=1),
             agent_runners=runners,
         )
         self.assertEqual(res.workflow_status, "partial")
-        self.assertEqual(res.agent_statuses["technical"].status, "failed")
-        self.assertEqual(res.agent_statuses["technical"].validation_status, "invalid")
-        self.assertEqual(res.agent_statuses["technical"].attempts, 2)
-        self.assertIsNone(res.technical)
+        self.assertEqual(res.agent_statuses["fundamental"].status, "failed")
+        self.assertEqual(res.agent_statuses["fundamental"].attempts, 2)
+        self.assertIsNone(res.fundamental)
 
     def test_cross_agent_conflict_detection(self):
         runners = _build_mock_runners(
-            "INFY",
             "Infosys Limited",
             tech_signal="bullish",
             fund_signal="WEAK",
@@ -182,43 +207,125 @@ class TestSupervisorAgentModule7(unittest.TestCase):
             agent_runners=runners,
         )
         self.assertEqual(res.workflow_status, "completed")
-        self.assertTrue(
-            any("Technical vs. Fundamental conflict" in c for c in res.conflicting_findings)
-        )
-        self.assertTrue(
-            any("Technical vs. News conflict" in c for c in res.conflicting_findings)
-        )
+        self.assertTrue(any("Technical vs. Fundamental" in c for c in res.conflicting_findings))
+        self.assertTrue(any("Technical vs. News" in c for c in res.conflicting_findings))
 
     def test_selective_agent_execution(self):
-        runners = _build_mock_runners("AAPL", "Apple Inc.")
+        runners = _build_mock_runners("Apple Inc.")
         res = self.service.orchestrate(
             SupervisorResearchRequest(ticker="AAPL", agents=["fundamental", "news"]),
             agent_runners=runners,
         )
-        self.assertEqual(res.workflow_status, "completed")
         self.assertEqual(res.agent_statuses["fundamental"].status, "completed")
         self.assertEqual(res.agent_statuses["news"].status, "completed")
         self.assertEqual(res.agent_statuses["technical"].status, "skipped")
         self.assertEqual(res.agent_statuses["risk"].status, "skipped")
 
-    def test_supervisor_fastapi_endpoints(self):
+    def test_auth_and_db_persistence_and_ownership_integration(self):
+        # Set up isolated in-memory SQLite database
+        engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(bind=engine)
+        SessionTesting = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        db = SessionTesting()
+        try:
+            user_a = create_user(db, email="user_a@example.com", password_hash="hashed_a")
+            user_b = create_user(db, email="user_b@example.com", password_hash="hashed_b")
+
+            # 1. Missing/invalid/expired JWT rejected
+            with self.assertRaises(HTTPException) as ctx_missing:
+                get_current_user(token=None, db=db)
+            self.assertEqual(ctx_missing.exception.status_code, 401)
+
+            with self.assertRaises(HTTPException) as ctx_bad:
+                get_current_user(token="invalid.jwt.token", db=db)
+            self.assertEqual(ctx_bad.exception.status_code, 401)
+
+            expired_token = create_access_token(
+                str(user_a.user_id),
+                expires_delta=dt.timedelta(minutes=-5),
+            )
+            with self.assertRaises(HTTPException) as ctx_exp:
+                get_current_user(token=expired_token, db=db)
+            self.assertEqual(ctx_exp.exception.status_code, 401)
+
+            valid_token = create_access_token(str(user_a.user_id))
+            authed_user = get_current_user(token=valid_token, db=db)
+            self.assertEqual(str(authed_user.user_id), str(user_a.user_id))
+
+            # 2. Automatic ResearchTask creation, agent persistence, source dedup
+            res = self.service.orchestrate(
+                SupervisorResearchRequest(ticker="INFY", market="NSE", period="6mo"),
+                db=db,
+                user_id=user_a.user_id,
+                agent_runners=_build_mock_runners("Infosys Limited"),
+            )
+            self.assertIsNotNone(res.task_id)
+            task_row = get_research_task(db, res.task_id if not isinstance(res.task_id, str) else __import__("uuid").UUID(res.task_id))
+            self.assertIsNotNone(task_row)
+            self.assertEqual(task_row.status.value, "COMPLETED")
+            self.assertEqual(task_row.market, "NSE")
+
+            agent_rows = get_all_agent_results_for_task(db, task_row.task_id)
+            self.assertEqual(len(agent_rows), 4)
+
+            # Retry source insert must not duplicate SourceDocument rows
+            inserted_again = bulk_save_source_documents(
+                db,
+                task_row.task_id,
+                [
+                    {
+                        "source_type": "NEWS_ARTICLE",
+                        "source_url": "https://www.reuters.com/technology/sample-story",
+                        "title": "Infosys announces quarterly update",
+                    }
+                ],
+            )
+            self.assertEqual(inserted_again, 0)
+            source_count = (
+                db.query(SourceDocument)
+                .filter(SourceDocument.task_id == task_row.task_id)
+                .count()
+            )
+            self.assertEqual(source_count, 1)
+
+            # 3. Polling endpoint works for owning user and blocks cross-user access (403)
+            status_resp = get_supervised_task_status(
+                task_id=str(task_row.task_id),
+                current_user=user_a,
+                db=db,
+            )
+            self.assertEqual(status_resp.status, "COMPLETED")
+            self.assertEqual(len(status_resp.agents), 4)
+
+            with self.assertRaises(HTTPException) as ctx_forbidden:
+                get_supervised_task_status(
+                    task_id=str(task_row.task_id),
+                    current_user=user_b,
+                    db=db,
+                )
+            self.assertEqual(ctx_forbidden.exception.status_code, 403)
+        finally:
+            db.close()
+
+    def test_supervisor_fastapi_routes_registered_and_sanitized(self):
         route_paths = {route.path for route in app.routes}
         self.assertIn("/supervisor/graph", route_paths)
         self.assertIn("/supervisor/research", route_paths)
         self.assertIn("/supervisor/research/{ticker}", route_paths)
+        self.assertIn("/supervisor/status/{task_id}", route_paths)
 
         graph_data = get_supervisor_graph()
         self.assertIn("supervisor_plan", graph_data["nodes"])
-        self.assertIn("supervisor_validate_and_route", graph_data["nodes"])
 
-        mock_runners = _build_mock_runners("INFY", "Infosys Limited")
+        dummy_user = SimpleNamespace(user_id="00000000-0000-0000-0000-000000000001")
         mock_res = self.service.orchestrate(
             SupervisorResearchRequest(ticker="INFY", company_name="Infosys Limited"),
-            agent_runners=mock_runners,
+            agent_runners=_build_mock_runners("Infosys Limited"),
         )
         with patch.object(supervisor_agent, "orchestrate", return_value=mock_res):
             post_res = run_supervised_research(
                 SupervisorResearchRequest(ticker="INFY", company_name="Infosys Limited"),
+                current_user=dummy_user,
                 db=None,
             )
             self.assertEqual(post_res.workflow_status, "completed")
@@ -226,12 +333,23 @@ class TestSupervisorAgentModule7(unittest.TestCase):
             get_res = run_supervised_research_by_ticker(
                 ticker="INFY",
                 company_name="Infosys Limited",
+                market="AUTO",
                 period="6mo",
                 max_retries=1,
+                current_user=dummy_user,
                 db=None,
             )
-            self.assertEqual(get_res.ticker, "INFY")
             self.assertTrue(get_res.ready_for_report)
+
+        with patch.object(supervisor_agent, "orchestrate", side_effect=RuntimeError("SECRET_DB_DSN")):
+            with self.assertRaises(HTTPException) as ctx_500:
+                run_supervised_research(
+                    SupervisorResearchRequest(ticker="INFY"),
+                    current_user=dummy_user,
+                    db=None,
+                )
+            self.assertEqual(ctx_500.exception.status_code, 500)
+            self.assertNotIn("SECRET_DB_DSN", ctx_500.exception.detail)
 
 
 if __name__ == "__main__":

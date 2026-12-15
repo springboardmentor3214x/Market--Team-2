@@ -1,8 +1,12 @@
+import logging
+import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, TypedDict
 
+import requests
 from langgraph.graph import END, START, StateGraph
 
+from backend.app.schemas.fundamental import FundamentalAnalysisRequest
 from backend.app.schemas.news import NewsAnalysisRequest
 from backend.app.schemas.risk import RiskAnalysisRequest
 from backend.app.schemas.supervisor import (
@@ -11,10 +15,7 @@ from backend.app.schemas.supervisor import (
     SupervisorResearchResponse,
 )
 from backend.app.schemas.technical import TechnicalAnalysisRequest
-from backend.app.services.fundamental_agent import (
-    _normalize_yf_symbol,
-    run_fundamental_from_db,
-)
+from backend.app.services.fundamental_agent import _safe_get, fundamental_agent
 from backend.app.services.news_agent import news_agent
 from backend.app.services.risk_agent import (
     SECTOR_RISK_MAP,
@@ -22,16 +23,40 @@ from backend.app.services.risk_agent import (
     calculate_maximum_drawdown,
     risk_agent,
 )
+from backend.app.services.supervisor_market_context import (
+    SharedMarketContext,
+    fetch_shared_market_context,
+    resolve_ticker_and_market,
+)
+from backend.app.services.supervisor_persistence import (
+    ensure_task_for_user,
+    finalize_task,
+    mark_task_running,
+    record_agent_state,
+    record_news_sources,
+)
 from backend.app.services.technical_agent import technical_agent
-from backend.app.validators.agent_output_validator import validate_agent_output
+from backend.app.validators.agent_output_validator import (
+    validate_agent_output,
+    validate_supervisor_handoff,
+)
+
+logger = logging.getLogger(__name__)
 
 # Execution order ensures Fundamental, Technical, and News finish before Risk cross-checks them.
 ORDERED_AGENTS: List[str] = ["fundamental", "technical", "news", "risk"]
 
 
+class PermanentAgentError(Exception):
+    """Non-retryable agent failure (e.g. invalid input configuration)."""
+
+
 class SupervisorState(TypedDict, total=False):
     ticker: str
+    yf_symbol: str
     company_name: Optional[str]
+    market: str
+    sector: Optional[str]
     period: str
     requested_agents: List[str]
     max_retries: int
@@ -45,9 +70,13 @@ class SupervisorState(TypedDict, total=False):
     retry_counts: Dict[str, int]
     raw_outputs: Dict[str, Any]
     last_errors: Dict[str, str]
+    permanent_failures: Dict[str, bool]
     validated_outputs: Dict[str, Dict[str, Any]]
 
+    shared_context: Dict[str, Any]
     historical_prices: List[Dict[str, Any]]
+    data_sources: List[str]
+    retrieved_at: Optional[str]
     conflicting_findings: List[str]
     warnings: List[str]
     data_limitations: List[str]
@@ -58,63 +87,20 @@ class SupervisorState(TypedDict, total=False):
     report_handoff_payload: Dict[str, Any]
 
 
-def _fetch_historical_ohlcv(db: Any, ticker: str, period: str) -> List[Dict[str, Any]]:
-    """Retrieve historical OHLCV prices from DB first, falling back to yfinance."""
-    clean_ticker = ticker.upper().strip()
-    yf_symbol = _normalize_yf_symbol(clean_ticker)
-    candidate_tickers = list(dict.fromkeys([clean_ticker, yf_symbol, clean_ticker.split(".")[0]]))
+def is_retryable_error(exc: Exception) -> bool:
+    """Distinguishes transient network/rate-limit errors from permanent failures."""
+    if isinstance(exc, (PermanentAgentError, ValueError, TypeError, KeyError)):
+        return False
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError, requests.RequestException)):
+        return True
+    msg = str(exc).lower()
+    transient_markers = ("timeout", "timed out", "rate limit", "429", "502", "503", "504", "temporarily")
+    return any(marker in msg for marker in transient_markers)
 
-    records: List[Dict[str, Any]] = []
-    if db is not None:
-        try:
-            from backend.app.models.market_data import HistoricalPrice
 
-            rows = (
-                db.query(HistoricalPrice)
-                .filter(HistoricalPrice.ticker.in_(candidate_tickers))
-                .order_by(HistoricalPrice.date.asc())
-                .all()
-            )
-            records = [
-                {
-                    "date": str(r.date),
-                    "open": float(r.open),
-                    "high": float(r.high),
-                    "low": float(r.low),
-                    "close": float(r.close),
-                    "volume": int(r.volume),
-                }
-                for r in rows
-            ]
-        except Exception:
-            records = []
-
-    if len(records) >= 20:
-        return records
-
-    try:
-        import yfinance as yf
-
-        hist_df = yf.Ticker(yf_symbol).history(period=period)
-        if hist_df.empty and yf_symbol != clean_ticker:
-            hist_df = yf.Ticker(clean_ticker).history(period=period)
-
-        if not hist_df.empty:
-            records = [
-                {
-                    "date": idx.strftime("%Y-%m-%d"),
-                    "open": float(row["Open"]),
-                    "high": float(row["High"]),
-                    "low": float(row["Low"]),
-                    "close": float(row["Close"]),
-                    "volume": int(row["Volume"]),
-                }
-                for idx, row in hist_df.iterrows()
-            ]
-    except Exception:
-        pass
-
-    return records
+def _compute_backoff_seconds(retry_attempt: int) -> float:
+    """Bounded exponential backoff between retries (capped at 1.5s)."""
+    return min(0.25 * (2 ** max(0, retry_attempt - 1)), 1.5)
 
 
 class SupervisorAgentService:
@@ -122,8 +108,8 @@ class SupervisorAgentService:
     Module 7 - LangGraph Supervisor Agent & Multi-Agent Orchestrator.
 
     Coordinates Fundamental, Technical, News, and Risk agents through a compiled
-    LangGraph StateGraph with output validation, bounded retries, conflict detection,
-    and structured handoff for Module 8 report generation.
+    LangGraph StateGraph with shared market context, semantic output validation,
+    bounded retries, conflict detection, DB status tracking, and Module 8 handoff.
     """
 
     @staticmethod
@@ -170,42 +156,90 @@ class SupervisorAgentService:
         self,
         db: Any = None,
         agent_runners: Optional[Dict[str, Callable[[SupervisorState], Any]]] = None,
+        shared_context_override: Optional[SharedMarketContext] = None,
     ):
         """Compiles and returns a LangGraph workflow for coordinating all 4 agents."""
         runners = agent_runners or {}
 
         def supervisor_plan(state: SupervisorState) -> Dict[str, Any]:
-            ticker = state["ticker"].strip().upper()
+            raw_ticker = state["ticker"].strip().upper()
+            req_market = state.get("market", "AUTO")
             requested = [a for a in ORDERED_AGENTS if a in state.get("requested_agents", ORDERED_AGENTS)]
+            task_id = state.get("task_id")
+
+            # Use injected context, or skip live fetch when all requested agents are mocked in tests
+            if shared_context_override is not None:
+                ctx = shared_context_override
+            elif requested and all(a in runners for a in requested):
+                bare, yf_sym, resolved_mkt = resolve_ticker_and_market(raw_ticker, req_market)
+                ctx = SharedMarketContext(
+                    requested_ticker=raw_ticker,
+                    bare_ticker=bare,
+                    yf_symbol=yf_sym,
+                    market=resolved_mkt,
+                    period=state["period"],
+                    company_name=state.get("company_name") or bare,
+                    data_sources=["MockRunner"],
+                )
+            else:
+                ctx = fetch_shared_market_context(
+                    db=db,
+                    ticker=raw_ticker,
+                    market=req_market,
+                    period=state["period"],
+                    company_name=state.get("company_name"),
+                )
 
             statuses: Dict[str, Dict[str, Any]] = {}
             retry_counts: Dict[str, int] = {}
             for agent in ORDERED_AGENTS:
                 is_requested = agent in requested
+                ag_status = "pending" if is_requested else "skipped"
                 statuses[agent] = AgentExecutionState(
                     agent=agent,
-                    status="pending" if is_requested else "skipped",
+                    status=ag_status,  # type: ignore[arg-type]
                     attempts=0,
                     validation_status=None if is_requested else "skipped",
                 ).model_dump()
                 retry_counts[agent] = 0
+                record_agent_state(db, task_id, agent, ag_status, attempts=0)
 
             first_agent = requested[0] if requested else "finalize"
             trace = list(state.get("execution_trace", []))
             trace.append(
-                f"supervisor_plan: normalized ticker={ticker}, queue={requested}, next={first_agent}"
+                f"supervisor_plan: ticker={ctx.requested_ticker}, market={ctx.market}, "
+                f"period={ctx.period}, queue={requested}, next={first_agent}"
             )
 
             return {
-                "ticker": ticker,
+                "ticker": ctx.requested_ticker,
+                "yf_symbol": ctx.yf_symbol,
+                "company_name": state.get("company_name") or ctx.company_name,
+                "market": ctx.market,
+                "sector": ctx.sector,
                 "requested_agents": requested,
                 "execution_queue": requested,
                 "agent_statuses": statuses,
                 "retry_counts": retry_counts,
                 "raw_outputs": {},
                 "last_errors": {},
+                "permanent_failures": {},
                 "validated_outputs": {},
-                "historical_prices": list(state.get("historical_prices", [])),
+                "shared_context": {
+                    "bare_ticker": ctx.bare_ticker,
+                    "yf_symbol": ctx.yf_symbol,
+                    "market": ctx.market,
+                    "sector": ctx.sector,
+                    "industry": ctx.industry,
+                    "pe_ratio": ctx.pe_ratio,
+                    "pb_ratio": ctx.pb_ratio,
+                    "market_cap": ctx.market_cap,
+                    "income_data": ctx.income_data,
+                    "balance_data": ctx.balance_data,
+                },
+                "historical_prices": ctx.historical_prices,
+                "data_sources": ctx.data_sources,
+                "retrieved_at": ctx.retrieved_at,
                 "conflicting_findings": [],
                 "warnings": [],
                 "data_limitations": [],
@@ -221,13 +255,23 @@ class SupervisorAgentService:
         ) -> Dict[str, Any]:
             statuses = dict(state["agent_statuses"])
             entry = dict(statuses[agent_name])
+            retry_num = state.get("retry_counts", {}).get(agent_name, 0)
+            if retry_num > 0 and agent_name not in runners:
+                time.sleep(_compute_backoff_seconds(retry_num))
+
             entry["attempts"] = entry.get("attempts", 0) + 1
             entry["status"] = "running"
             statuses[agent_name] = entry
+            record_agent_state(
+                db, state.get("task_id"), agent_name, "running", attempts=entry["attempts"]
+            )
 
             raw_outputs = dict(state.get("raw_outputs", {}))
             last_errors = dict(state.get("last_errors", {}))
+            permanent_failures = dict(state.get("permanent_failures", {}))
             last_errors.pop(agent_name, None)
+            permanent_failures.pop(agent_name, None)
+
             trace = list(state.get("execution_trace", []))
             trace.append(f"run_{agent_name}: attempt={entry['attempts']}")
 
@@ -238,42 +282,85 @@ class SupervisorAgentService:
                 else:
                     result_bundle = default_fn(state)
                     raw_outputs[agent_name] = result_bundle["output"]
-                    if "historical_prices" in result_bundle:
-                        extra_updates["historical_prices"] = result_bundle["historical_prices"]
-                    if "company_name" in result_bundle and result_bundle["company_name"]:
+                    if result_bundle.get("company_name"):
                         extra_updates["company_name"] = result_bundle["company_name"]
             except Exception as exc:
                 raw_outputs[agent_name] = None
-                last_errors[agent_name] = str(exc) or exc.__class__.__name__
-                trace.append(f"run_{agent_name}: error={last_errors[agent_name]}")
+                err_msg = str(exc) or exc.__class__.__name__
+                last_errors[agent_name] = err_msg
+                if not is_retryable_error(exc) and agent_name not in runners:
+                    permanent_failures[agent_name] = True
+                logger.warning("Agent %s failed on attempt %d: %s", agent_name, entry["attempts"], err_msg)
+                trace.append(f"run_{agent_name}: error={err_msg}")
 
             return {
                 "current_agent": agent_name,
                 "agent_statuses": statuses,
                 "raw_outputs": raw_outputs,
                 "last_errors": last_errors,
+                "permanent_failures": permanent_failures,
                 "execution_trace": trace,
                 **extra_updates,
             }
 
         def _default_fundamental(state: SupervisorState) -> Dict[str, Any]:
-            res = run_fundamental_from_db(db, state["ticker"])
+            ctx = state.get("shared_context", {})
+            income_data = ctx.get("income_data") or {}
+            balance_data = ctx.get("balance_data") or {}
+            market_cap = ctx.get("market_cap")
+            pb_ratio = ctx.get("pb_ratio")
+
+            revenue = _safe_get(income_data, "Total Revenue", "totalRevenue", "Revenue")
+            net_income = _safe_get(
+                income_data,
+                "Net Income",
+                "netIncome",
+                "Net Income Common Stockholders",
+                "Net Income From Continuing Operation Net Minority Interest",
+            )
+            total_assets = _safe_get(balance_data, "Total Assets", "totalAssets")
+            total_debt = _safe_get(
+                balance_data, "Total Debt", "totalDebt", "Long Term Debt", "longTermDebt"
+            )
+            equity = _safe_get(
+                balance_data,
+                "Total Equity Gross Minority Interest",
+                "Stockholders Equity",
+                "totalStockholderEquity",
+                "Total Stockholder Equity",
+                "stockholdersEquity",
+            )
+            if pb_ratio is None and market_cap and equity and equity > 0:
+                raw_pb = market_cap / equity
+                if 0.1 <= raw_pb <= 108:
+                    pb_ratio = round(raw_pb, 4)
+
+            req = FundamentalAnalysisRequest(
+                ticker=state["ticker"],
+                company_name=state.get("company_name"),
+                revenue=revenue,
+                net_income=net_income,
+                total_assets=total_assets,
+                total_debt=total_debt,
+                shareholders_equity=equity,
+                pe_ratio=ctx.get("pe_ratio"),
+                pb_ratio=pb_ratio,
+            )
+            res = fundamental_agent.analyze(req)
             return {"output": res, "company_name": res.company_name}
 
         def _default_technical(state: SupervisorState) -> Dict[str, Any]:
-            prices = state.get("historical_prices") or _fetch_historical_ohlcv(
-                db, state["ticker"], state["period"]
-            )
-            req = TechnicalAnalysisRequest(ticker=state["ticker"], period=state["period"])
+            prices = state.get("historical_prices") or []
+            req = TechnicalAnalysisRequest(ticker=state["ticker"], period=state["period"])  # type: ignore[arg-type]
             res = technical_agent.analyze(req, prices)
-            return {"output": res, "historical_prices": prices}
+            return {"output": res}
 
         def _default_news(state: SupervisorState) -> Dict[str, Any]:
             req = NewsAnalysisRequest(
                 ticker=state["ticker"],
                 company_name=state.get("company_name"),
                 auto_fetch=True,
-                task_id=state.get("task_id"),
+                task_id=None,  # Supervisor persistence manages task sources cleanly
             )
             res = news_agent.analyze(req, db=db)
             return {"output": res, "company_name": res.company_name}
@@ -284,9 +371,7 @@ class SupervisorAgentService:
             tech_data = validated.get("technical") or {}
             news_data = validated.get("news") or {}
 
-            prices = state.get("historical_prices") or _fetch_historical_ohlcv(
-                db, state["ticker"], state["period"]
-            )
+            prices = state.get("historical_prices") or []
             close_prices = [float(p["close"]) for p in prices if p.get("close") is not None]
             vol = tech_data.get("historical_volatility")
             if vol is None and close_prices:
@@ -307,18 +392,24 @@ class SupervisorAgentService:
 
             missing_data: List[str] = []
             for ag in ("fundamental", "technical", "news"):
-                if ag in state.get("requested_agents", []) and ag not in validated:
+                ag_status = state.get("agent_statuses", {}).get(ag, {}).get("status")
+                if ag_status == "skipped":
+                    missing_data.append(
+                        f"{ag.capitalize()} agent was intentionally skipped by user request."
+                    )
+                elif ag in state.get("requested_agents", []) and ag not in validated:
                     missing_data.append(
                         f"{ag.capitalize()} agent output unavailable for risk cross-check."
                     )
 
             conflicts = _detect_cross_agent_conflicts(fund_data, tech_data, news_data)
+            actual_sector = state.get("sector") or state.get("shared_context", {}).get("sector") or ""
             sector_risks = list(
                 SECTOR_RISK_MAP.get(
-                    "Information Technology" if state["ticker"] in {"INFY", "TCS", "IBM"} else "",
+                    actual_sector,
                     [
-                        "General macroeconomic, interest-rate, and market cyclicality.",
-                        "Industry competition and regulatory compliance developments.",
+                        f"Industry and macroeconomic sensitivity within the {actual_sector or 'operating'} sector.",
+                        "Regulatory, competitive, and currency fluctuations affecting operating margins.",
                     ],
                 )
             )
@@ -358,10 +449,12 @@ class SupervisorAgentService:
             warnings = list(state.get("warnings", []))
             limitations = list(state.get("data_limitations", []))
             trace = list(state.get("execution_trace", []))
+            task_id = state.get("task_id")
 
             if agent:
                 entry = dict(statuses[agent])
                 exec_err = state.get("last_errors", {}).get(agent)
+                is_perm = state.get("permanent_failures", {}).get(agent, False)
                 raw_out = state.get("raw_outputs", {}).get(agent)
 
                 if exec_err:
@@ -371,7 +464,12 @@ class SupervisorAgentService:
                     val_warnings: List[str] = []
                     val_limits: List[str] = []
                 else:
-                    validation = validate_agent_output(agent, raw_out)
+                    validation = validate_agent_output(
+                        agent,
+                        raw_out,
+                        expected_ticker=state["ticker"],
+                        strict_semantic=True,
+                    )
                     is_ok = validation.is_valid
                     val_status = validation.status
                     val_errors = validation.errors
@@ -383,20 +481,40 @@ class SupervisorAgentService:
                 entry["validation_status"] = val_status
                 entry["warnings"] = val_warnings
                 entry["data_limitations"] = val_limits
+                warnings.extend(val_warnings)
+                limitations.extend(val_limits)
 
                 if is_ok:
                     entry["status"] = "completed"
                     entry["errors"] = []
-                    warnings.extend(val_warnings)
-                    limitations.extend(val_limits)
+                    statuses[agent] = entry
+                    record_agent_state(
+                        db,
+                        task_id,
+                        agent,
+                        "completed",
+                        attempts=entry["attempts"],
+                        output_json=validated_outputs.get(agent),
+                    )
+                    if agent == "news" and validated_outputs.get("news"):
+                        record_news_sources(db, task_id, validated_outputs["news"])
                     trace.append(f"validate({agent}): valid -> completed")
                 else:
                     max_retries = state.get("max_retries", 1)
-                    if retry_counts.get(agent, 0) < max_retries:
+                    can_retry = (not is_perm) and (retry_counts.get(agent, 0) < max_retries)
+                    if can_retry:
                         retry_counts[agent] = retry_counts.get(agent, 0) + 1
                         entry["status"] = "retrying"
                         entry["errors"] = val_errors
                         statuses[agent] = entry
+                        record_agent_state(
+                            db,
+                            task_id,
+                            agent,
+                            "retrying",
+                            attempts=entry["attempts"],
+                            errors=val_errors,
+                        )
                         trace.append(
                             f"validate({agent}): {val_status} ({val_errors}) -> retry {retry_counts[agent]}/{max_retries}"
                         )
@@ -412,16 +530,22 @@ class SupervisorAgentService:
 
                     entry["status"] = "failed"
                     entry["errors"] = val_errors
-                    msg = f"{agent.capitalize()} agent failed after {entry['attempts']} attempt(s): {'; '.join(val_errors)}"
+                    statuses[agent] = entry
+                    record_agent_state(
+                        db,
+                        task_id,
+                        agent,
+                        "failed",
+                        attempts=entry["attempts"],
+                        errors=val_errors,
+                    )
+                    msg = f"{agent.capitalize()} agent {val_status} after {entry['attempts']} attempt(s): {'; '.join(val_errors)}"
                     warnings.append(msg)
                     limitations.append(
                         f"{agent.capitalize()} analysis unavailable; Supervisor did not fabricate missing data."
                     )
-                    trace.append(f"validate({agent}): {val_status} -> failed (retries exhausted)")
+                    trace.append(f"validate({agent}): {val_status} -> failed")
 
-                statuses[agent] = entry
-
-            # Find next pending agent in queue
             next_agent = "finalize"
             for candidate in state.get("execution_queue", []):
                 if statuses.get(candidate, {}).get("status") == "pending":
@@ -467,7 +591,6 @@ class SupervisorAgentService:
             else:
                 wf_status = "failed"
 
-            ready = completed_count > 0
             company_name = (
                 state.get("company_name")
                 or (fund_data or {}).get("company_name")
@@ -486,13 +609,18 @@ class SupervisorAgentService:
             handoff = {
                 "ticker": state["ticker"],
                 "company_name": company_name,
+                "market": state.get("market", "AUTO"),
                 "period": state["period"],
                 "workflow_status": wf_status,
+                "report_completeness": "complete" if wf_status == "completed" else ("partial" if wf_status == "partial" else "unavailable"),
                 "agents_completed": [
                     a for a in requested if statuses.get(a, {}).get("status") == "completed"
                 ],
                 "agents_failed": [
                     a for a in requested if statuses.get(a, {}).get("status") == "failed"
+                ],
+                "agents_skipped": [
+                    a for a in ORDERED_AGENTS if statuses.get(a, {}).get("status") == "skipped"
                 ],
                 "fundamental": fund_data,
                 "technical": tech_data,
@@ -501,7 +629,14 @@ class SupervisorAgentService:
                 "conflicting_findings": conflicts,
                 "warnings": warnings,
                 "data_limitations": limitations,
+                "data_sources": state.get("data_sources", []),
+                "retrieved_at": state.get("retrieved_at"),
             }
+            handoff_check = validate_supervisor_handoff(handoff)
+            ready = handoff_check.is_valid and completed_count > 0
+            if not handoff_check.is_valid:
+                warnings.extend(handoff_check.errors)
+
             trace.append(
                 f"supervisor_finalize: status={wf_status}, ready_for_report={ready}, conflicts={len(conflicts)}"
             )
@@ -554,25 +689,56 @@ class SupervisorAgentService:
         self,
         request: SupervisorResearchRequest,
         db: Any = None,
+        user_id: Optional[uuid.UUID] = None,
         agent_runners: Optional[Dict[str, Callable[[SupervisorState], Any]]] = None,
+        shared_context_override: Optional[SharedMarketContext] = None,
     ) -> SupervisorResearchResponse:
-        """Executes the compiled LangGraph Supervisor workflow for a stock research request."""
-        workflow = self.build_graph(db=db, agent_runners=agent_runners)
+        """Executes the compiled LangGraph Supervisor workflow with task lifecycle tracking."""
+        _, _, resolved_market = resolve_ticker_and_market(request.ticker, request.market)
+
+        task_id = ensure_task_for_user(
+            db=db,
+            user_id=user_id,
+            ticker_symbol=request.ticker.strip().upper(),
+            market=resolved_market,
+            requested_period=request.period,
+            task_id=request.task_id,
+        )
+        mark_task_running(db, task_id)
+
+        workflow = self.build_graph(
+            db=db,
+            agent_runners=agent_runners,
+            shared_context_override=shared_context_override,
+        )
         initial_state: SupervisorState = {
             "ticker": request.ticker.strip().upper(),
             "company_name": request.company_name,
+            "market": request.market,
             "period": request.period,
             "requested_agents": list(request.agents),
             "max_retries": request.max_retries,
-            "task_id": request.task_id,
+            "task_id": task_id,
             "execution_trace": [],
         }
 
-        final_state = workflow.invoke(initial_state)
-
-        # Optional Module 3 DB persistence when task_id & db are provided
-        if db is not None and request.task_id:
-            self._persist_results(db, request.task_id, final_state)
+        recursion_limit = max(25, len(request.agents) * (request.max_retries + 2) * 3 + 10)
+        final_wf_status = "failed"
+        terminal_error: Optional[str] = None
+        try:
+            final_state = workflow.invoke(
+                initial_state,
+                config={"recursion_limit": recursion_limit},
+            )
+            final_wf_status = final_state.get("workflow_status", "failed")
+            if final_wf_status == "failed":
+                terminal_error = "; ".join(final_state.get("warnings", [])) or "All requested agents failed."
+        except Exception as exc:
+            terminal_error = str(exc) or exc.__class__.__name__
+            logger.exception("Unhandled Supervisor workflow error for ticker=%s", request.ticker)
+            raise
+        finally:
+            finalize_task(db, task_id, final_wf_status, error_message=terminal_error)
 
         validated = final_state.get("validated_outputs", {})
         statuses = {
@@ -583,6 +749,7 @@ class SupervisorAgentService:
         return SupervisorResearchResponse(
             ticker=final_state["ticker"],
             company_name=final_state.get("company_name"),
+            market=final_state.get("market", resolved_market),
             period=final_state["period"],
             workflow_status=final_state["workflow_status"],  # type: ignore[arg-type]
             requested_agents=final_state.get("requested_agents", []),
@@ -595,59 +762,12 @@ class SupervisorAgentService:
             conflicting_findings=final_state.get("conflicting_findings", []),
             warnings=final_state.get("warnings", []),
             data_limitations=final_state.get("data_limitations", []),
+            data_sources=final_state.get("data_sources", []),
+            retrieved_at=final_state.get("retrieved_at"),
             ready_for_report=bool(final_state.get("ready_for_report", False)),
             report_handoff_payload=final_state.get("report_handoff_payload", {}),
-            task_id=request.task_id,
+            task_id=task_id,
         )
-
-    @staticmethod
-    def _persist_results(db: Any, task_id: str, final_state: SupervisorState) -> None:
-        try:
-            from backend.app.crud.crud_module3 import (
-                update_task_status,
-                upsert_agent_result,
-            )
-            from backend.app.models.research_models import AgentName, AgentStatus, TaskStatus
-
-            task_uuid = uuid.UUID(str(task_id))
-            agent_enum_map = {
-                "fundamental": AgentName.FUNDAMENTAL,
-                "technical": AgentName.TECHNICAL,
-                "news": AgentName.NEWS,
-                "risk": AgentName.RISK,
-            }
-            validated = final_state.get("validated_outputs", {})
-            for name, info in final_state.get("agent_statuses", {}).items():
-                if name not in agent_enum_map:
-                    continue
-                raw_status = info.get("status")
-                db_status = (
-                    AgentStatus.COMPLETED
-                    if raw_status == "completed"
-                    else AgentStatus.SKIPPED
-                    if raw_status == "skipped"
-                    else AgentStatus.FAILED
-                )
-                upsert_agent_result(
-                    db=db,
-                    task_id=task_uuid,
-                    agent_name=agent_enum_map[name],
-                    status=db_status,
-                    output_json=validated.get(name),
-                    error_message="; ".join(info.get("errors", [])) or None,
-                )
-
-            wf = final_state.get("workflow_status")
-            task_status = (
-                TaskStatus.COMPLETED
-                if wf == "completed"
-                else TaskStatus.PARTIAL
-                if wf == "partial"
-                else TaskStatus.FAILED
-            )
-            update_task_status(db, task_uuid, task_status)
-        except Exception:
-            pass
 
 
 def _detect_cross_agent_conflicts(

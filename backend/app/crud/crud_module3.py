@@ -139,21 +139,36 @@ def bulk_save_source_documents(
     sources: List[Dict[str, Any]]
 ) -> int:
     """
-    Batch inserts news/announcement sources. Deduplicates by SHA-256 of URL.
-    Each dict needs: source_type, source_url. Optional: title, published_at.
+    Batch inserts news/announcement sources. Deduplicates by SHA-256 of URL
+    both within the batch and against existing rows for task_id (retry-safe).
     """
-    seen = set()
+    existing_hashes = {
+        row[0]
+        for row in db.query(SourceDocument.content_hash)
+        .filter(SourceDocument.task_id == task_id, SourceDocument.content_hash.isnot(None))
+        .all()
+    }
+    seen = set(existing_hashes)
     docs = []
     for s in sources:
-        url_hash = hashlib.sha256(s["source_url"].encode()).hexdigest()
+        url = (s.get("source_url") or "").strip()
+        if not url:
+            continue
+        url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
         if url_hash in seen:
             continue
         seen.add(url_hash)
+        raw_source_type = s["source_type"]
+        if isinstance(raw_source_type, str):
+            try:
+                raw_source_type = SourceType(raw_source_type)
+            except ValueError:
+                raw_source_type = SourceType.NEWS_ARTICLE
         docs.append(SourceDocument(
             task_id=task_id,
-            source_type=s["source_type"],
+            source_type=raw_source_type,
             title=s.get("title"),
-            source_url=s["source_url"],
+            source_url=url,
             published_at=s.get("published_at"),
             content_hash=url_hash,
         ))

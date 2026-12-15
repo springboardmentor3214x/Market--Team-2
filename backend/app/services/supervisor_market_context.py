@@ -1,0 +1,254 @@
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+PERIOD_DAYS_MAP: Dict[str, int] = {
+    "1mo": 30,
+    "3mo": 90,
+    "6mo": 180,
+    "1y": 365,
+    "2y": 730,
+}
+
+KNOWN_INDIAN_TICKERS = {"INFY", "TCS", "RELIANCE", "HDFCBANK", "TATAMOTORS", "WIPRO", "ICICIBANK"}
+
+
+@dataclass
+class SharedMarketContext:
+    """Validated shared market identity, metadata, financials, and OHLCV prices."""
+
+    requested_ticker: str
+    bare_ticker: str
+    yf_symbol: str
+    market: str
+    period: str
+    company_name: str
+    sector: Optional[str] = None
+    industry: Optional[str] = None
+    pe_ratio: Optional[float] = None
+    pb_ratio: Optional[float] = None
+    market_cap: Optional[float] = None
+    income_data: Dict[str, Any] = field(default_factory=dict)
+    balance_data: Dict[str, Any] = field(default_factory=dict)
+    historical_prices: List[Dict[str, Any]] = field(default_factory=list)
+    data_sources: List[str] = field(default_factory=list)
+    retrieved_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+
+def resolve_ticker_and_market(ticker: str, market: str = "AUTO") -> Tuple[str, str, str]:
+    """
+    Standardizes ticker and exchange/market identification across NSE, BSE, and US markets.
+    Returns (bare_ticker, yf_symbol, resolved_market).
+    """
+    clean = ticker.strip().upper()
+    req_market = (market or "AUTO").strip().upper()
+
+    if clean.endswith(".NS"):
+        return clean[:-3], clean, "NSE"
+    if clean.endswith((".BO", ".BSE")):
+        bare = clean.split(".")[0]
+        return bare, f"{bare}.BO", "BSE"
+
+    if req_market == "NSE":
+        return clean, f"{clean}.NS", "NSE"
+    if req_market == "BSE":
+        return clean, f"{clean}.BO", "BSE"
+    if req_market in {"NYSE", "NASDAQ"}:
+        return clean, clean, req_market
+
+    if clean in KNOWN_INDIAN_TICKERS:
+        return clean, f"{clean}.NS", "NSE"
+    return clean, clean, "US"
+
+
+def filter_prices_by_period(
+    records: List[Dict[str, Any]],
+    period: str,
+) -> List[Dict[str, Any]]:
+    """Filters OHLCV records to the requested lookback window and sorts oldest -> newest."""
+    if not records:
+        return []
+
+    days = PERIOD_DAYS_MAP.get(period, 180)
+    parsed_dates: List[Tuple[datetime, Dict[str, Any]]] = []
+    for rec in records:
+        raw_date = str(rec.get("date") or "")[:10]
+        try:
+            dt = datetime.strptime(raw_date, "%Y-%m-%d")
+            parsed_dates.append((dt, rec))
+        except ValueError:
+            continue
+
+    if not parsed_dates:
+        return records
+
+    parsed_dates.sort(key=lambda pair: pair[0])
+    latest_dt = parsed_dates[-1][0]
+    cutoff_dt = latest_dt - timedelta(days=days)
+    filtered = [rec for dt, rec in parsed_dates if dt >= cutoff_dt]
+    return filtered
+
+
+def _extract_latest_yf_statement(df: Any) -> Dict[str, Any]:
+    if df is None or getattr(df, "empty", True):
+        return {}
+    latest_col = df.columns[0]
+    series = df[latest_col].dropna()
+    return {str(k): float(v) for k, v in series.items() if v is not None}
+
+
+def fetch_shared_market_context(
+    db: Any,
+    ticker: str,
+    market: str = "AUTO",
+    period: str = "6mo",
+    company_name: Optional[str] = None,
+) -> SharedMarketContext:
+    """
+    Loads company metadata, financial statements, and period-filtered OHLCV prices ONCE
+    into shared state so downstream agents do not repeat external API calls.
+    """
+    bare_ticker, yf_symbol, resolved_market = resolve_ticker_and_market(ticker, market)
+    candidate_tickers = list(dict.fromkeys([ticker.strip().upper(), yf_symbol, bare_ticker]))
+
+    resolved_name = company_name
+    sector: Optional[str] = None
+    industry: Optional[str] = None
+    pe_ratio: Optional[float] = None
+    pb_ratio: Optional[float] = None
+    market_cap: Optional[float] = None
+    income_data: Dict[str, Any] = {}
+    balance_data: Dict[str, Any] = {}
+    historical_prices: List[Dict[str, Any]] = []
+    sources: List[str] = []
+
+    if db is not None:
+        try:
+            from backend.app.models.market_data import HistoricalPrice, StockMetadata
+            from models import FinancialStatement
+
+            meta = db.query(StockMetadata).filter(StockMetadata.ticker.in_(candidate_tickers)).first()
+            if meta:
+                resolved_name = resolved_name or meta.name
+                sector = meta.sector
+                industry = meta.industry
+                pe_ratio = float(meta.pe_ratio) if meta.pe_ratio is not None else None
+                market_cap = float(meta.market_cap) if meta.market_cap is not None else None
+                if meta.exchange:
+                    resolved_market = meta.exchange
+                sources.append(f"DB:{meta.data_source or 'StockMetadata'}")
+
+            rows = (
+                db.query(HistoricalPrice)
+                .filter(HistoricalPrice.ticker.in_(candidate_tickers))
+                .order_by(HistoricalPrice.date.asc())
+                .all()
+            )
+            if rows:
+                raw_db_prices = [
+                    {
+                        "date": str(r.date),
+                        "open": float(r.open),
+                        "high": float(r.high),
+                        "low": float(r.low),
+                        "close": float(r.close),
+                        "volume": int(r.volume),
+                    }
+                    for r in rows
+                ]
+                historical_prices = filter_prices_by_period(raw_db_prices, period)
+                sources.append("DB:HistoricalPrice")
+
+            income_row = (
+                db.query(FinancialStatement)
+                .filter(
+                    FinancialStatement.ticker_symbol.in_(candidate_tickers),
+                    FinancialStatement.statement_type == "INCOME_STATEMENT",
+                )
+                .order_by(FinancialStatement.period_ending.desc())
+                .first()
+            )
+            balance_row = (
+                db.query(FinancialStatement)
+                .filter(
+                    FinancialStatement.ticker_symbol.in_(candidate_tickers),
+                    FinancialStatement.statement_type == "BALANCE_SHEET",
+                )
+                .order_by(FinancialStatement.period_ending.desc())
+                .first()
+            )
+            if income_row and income_row.statement_data:
+                income_data = dict(income_row.statement_data)
+            if balance_row and balance_row.statement_data:
+                balance_data = dict(balance_row.statement_data)
+        except Exception:
+            logger.exception("Error loading shared market context from DB for %s", ticker)
+
+    # Single bounded live fallback only for missing metadata/statements/prices
+    need_live_prices = len(historical_prices) < 20
+    need_live_info = not resolved_name or not sector or not income_data or not balance_data
+    if need_live_prices or need_live_info:
+        try:
+            import yfinance as yf
+
+            t_obj = yf.Ticker(yf_symbol)
+            if need_live_prices:
+                hist_df = t_obj.history(period=period, timeout=10)
+                if hist_df.empty and yf_symbol != bare_ticker:
+                    t_obj = yf.Ticker(bare_ticker)
+                    hist_df = t_obj.history(period=period, timeout=10)
+                if not hist_df.empty:
+                    live_prices = [
+                        {
+                            "date": idx.strftime("%Y-%m-%d"),
+                            "open": float(row["Open"]),
+                            "high": float(row["High"]),
+                            "low": float(row["Low"]),
+                            "close": float(row["Close"]),
+                            "volume": int(row["Volume"]),
+                        }
+                        for idx, row in hist_df.iterrows()
+                    ]
+                    historical_prices = filter_prices_by_period(live_prices, period)
+                    sources.append("yfinance:OHLCV")
+
+            if need_live_info:
+                info = t_obj.info or {}
+                resolved_name = resolved_name or info.get("longName") or info.get("shortName")
+                sector = sector or info.get("sector")
+                industry = industry or info.get("industry")
+                if pe_ratio is None and info.get("trailingPE") is not None:
+                    pe_ratio = float(info["trailingPE"])
+                if pb_ratio is None and info.get("priceToBook") is not None:
+                    pb_ratio = float(info["priceToBook"])
+                if market_cap is None and info.get("marketCap") is not None:
+                    market_cap = float(info["marketCap"])
+                if not income_data:
+                    income_data = _extract_latest_yf_statement(t_obj.financials)
+                if not balance_data:
+                    balance_data = _extract_latest_yf_statement(t_obj.balance_sheet)
+                if info or income_data or balance_data:
+                    sources.append("yfinance:Fundamentals")
+        except Exception as exc:
+            logger.warning("Shared live yfinance lookup failed for %s: %s", yf_symbol, exc)
+
+    return SharedMarketContext(
+        requested_ticker=ticker.strip().upper(),
+        bare_ticker=bare_ticker,
+        yf_symbol=yf_symbol,
+        market=resolved_market,
+        period=period,
+        company_name=resolved_name or bare_ticker,
+        sector=sector,
+        industry=industry,
+        pe_ratio=pe_ratio,
+        pb_ratio=pb_ratio,
+        market_cap=market_cap,
+        income_data=income_data,
+        balance_data=balance_data,
+        historical_prices=historical_prices,
+        data_sources=list(dict.fromkeys(sources)),
+    )

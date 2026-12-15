@@ -1,8 +1,9 @@
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 AgentNameLiteral = Literal["fundamental", "technical", "news", "risk"]
+MarketLiteral = Literal["AUTO", "NSE", "BSE", "NYSE", "NASDAQ"]
 AgentTaskStatus = Literal[
     "pending", "running", "completed", "failed", "retrying", "skipped"
 ]
@@ -13,15 +14,30 @@ class SupervisorResearchRequest(BaseModel):
 
     ticker: str = Field(..., min_length=1, max_length=20)
     company_name: Optional[str] = None
+    market: MarketLiteral = "AUTO"
     period: Literal["1mo", "3mo", "6mo", "1y", "2y"] = "6mo"
     agents: List[AgentNameLiteral] = Field(
-        default_factory=lambda: ["fundamental", "technical", "news", "risk"]
+        default_factory=lambda: ["fundamental", "technical", "news", "risk"],
+        min_length=1,
     )
     max_retries: int = Field(default=1, ge=0, le=3)
     task_id: Optional[str] = Field(
         default=None,
-        description="Optional research_tasks UUID for DB status persistence",
+        description="Optional research_tasks UUID owned by the authenticated user",
     )
+
+    @field_validator("agents")
+    @classmethod
+    def ensure_unique_non_empty_agents(cls, value: List[AgentNameLiteral]) -> List[AgentNameLiteral]:
+        if not value:
+            raise ValueError("At least one valid agent must be selected.")
+        seen = set()
+        deduped: List[AgentNameLiteral] = []
+        for item in value:
+            if item not in seen:
+                seen.add(item)
+                deduped.append(item)
+        return deduped
 
 
 class AgentExecutionState(BaseModel):
@@ -37,6 +53,7 @@ class AgentExecutionState(BaseModel):
 class SupervisorResearchResponse(BaseModel):
     ticker: str
     company_name: Optional[str] = None
+    market: str = "AUTO"
     period: str
 
     workflow_status: Literal["completed", "partial", "failed"]
@@ -53,6 +70,8 @@ class SupervisorResearchResponse(BaseModel):
     conflicting_findings: List[str] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
     data_limitations: List[str] = Field(default_factory=list)
+    data_sources: List[str] = Field(default_factory=list)
+    retrieved_at: Optional[str] = None
 
     ready_for_report: bool = Field(
         default=False,
@@ -63,3 +82,15 @@ class SupervisorResearchResponse(BaseModel):
         description="Structured validated bundle passed to Module 8 report generation",
     )
     task_id: Optional[str] = None
+
+
+class ResearchTaskStatusResponse(BaseModel):
+    task_id: str
+    ticker_symbol: str
+    market: str
+    requested_period: str
+    status: str
+    error_message: Optional[str] = None
+    created_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    agents: List[Dict[str, Any]] = Field(default_factory=list)

@@ -19,5 +19,5 @@ pandas
 numpy
 yfinance
 requests
-vaderSentiment
-langgraph
+vaderSentiment==3.3.2
+langgraph==1.2.25
