@@ -63,8 +63,13 @@ def update_task_status(
         return None
 
     task.status = status
-    if error_message:
+    if status == TaskStatus.RUNNING:
+        task.error_message = None
+        task.completed_at = None
+    elif error_message is not None:
         task.error_message = error_message
+    elif status == TaskStatus.COMPLETED:
+        task.error_message = None
     if status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.PARTIAL):
         task.completed_at = datetime.now(timezone.utc)
 

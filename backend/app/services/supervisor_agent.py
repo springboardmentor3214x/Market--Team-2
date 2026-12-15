@@ -293,7 +293,7 @@ class SupervisorAgentService:
                 raw_outputs[agent_name] = None
                 err_msg = str(exc) or exc.__class__.__name__
                 last_errors[agent_name] = err_msg
-                if not is_retryable_error(exc) and agent_name not in runners:
+                if not is_retryable_error(exc):
                     permanent_failures[agent_name] = True
                 logger.warning("Agent %s failed on attempt %d: %s", agent_name, entry["attempts"], err_msg)
                 trace.append(f"run_{agent_name}: error={err_msg}")
@@ -729,6 +729,16 @@ class SupervisorAgentService:
             final_wf_status = final_state.get("workflow_status", "failed")
             if final_wf_status == "failed":
                 terminal_error = "; ".join(final_state.get("warnings", [])) or "All requested agents failed."
+            elif final_wf_status == "partial":
+                failed_agents = [
+                    name
+                    for name, info in final_state.get("agent_statuses", {}).items()
+                    if info.get("status") == "failed"
+                ]
+                if failed_agents:
+                    terminal_error = (
+                        f"Partial completion; unavailable/failed agent(s): {', '.join(failed_agents)}."
+                    )
         except Exception as exc:
             terminal_error = str(exc) or exc.__class__.__name__
             logger.exception("Unhandled Supervisor workflow error for ticker=%s", request.ticker)
