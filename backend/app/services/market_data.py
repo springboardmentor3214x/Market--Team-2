@@ -128,11 +128,10 @@ class MarketDataService:
         Fallback / Complementary provider using yfinance.
         """
         import yfinance as yf
-        # Map common Indian tickers
+        # Map common Indian tickers to NSE for Yahoo Finance
         formatted_ticker = ticker
         if not ticker.endswith((".NS", ".BO")) and ticker in ["INFY", "TCS", "RELIANCE", "HDFCBANK", "TATAMOTORS"]:
-            # Check if user prefers NSE or standard
-            pass
+            formatted_ticker = f"{ticker}.NS"
 
         t = yf.Ticker(formatted_ticker)
         hist = t.history(period=period)

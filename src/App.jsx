@@ -16,6 +16,7 @@ import TechnicalAnalysis from "./pages/TechnicalAnalysis";
 import NewsAnalysis from "./pages/NewsAnalysis";
 import FundamentalAnalysis from "./pages/FundamentalAnalysis";
 import RiskAnalysis from "./pages/RiskAnalysis";
+import SupervisorResearch from "./pages/SupervisorResearch";
 
 function NotFound() {
   return (
@@ -120,6 +121,16 @@ function App() {
             </ProtectedRoute>
           }
         />
+
+        {/* Module 7 - Supervisor Agent */}
+<Route
+  path="/supervisor-research"
+  element={
+    <ProtectedRoute>
+      <SupervisorResearch />
+    </ProtectedRoute>
+  }
+/>
 
 
         {/* 404 Route */}

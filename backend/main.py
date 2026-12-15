@@ -34,6 +34,7 @@ from backend.app.routers.analysis import router as analysis_router
 
 # Module 4 router
 from backend.app.routers.technical_analysis import router as technical_analysis_router
+from backend.app.routers.supervisor import router as supervisor_router
 
 
 # Create database tables if they do not exist
@@ -72,6 +73,7 @@ app.include_router(research_router)
 app.include_router(stocks_router)
 app.include_router(analysis_router)
 app.include_router(technical_analysis_router)
+app.include_router(supervisor_router)
 
 
 # --------------------------------------------------
@@ -85,6 +87,7 @@ app.include_router(research_router, prefix="/api/v1")
 app.include_router(stocks_router, prefix="/api/v1")
 app.include_router(analysis_router, prefix="/api/v1")
 app.include_router(technical_analysis_router, prefix="/api/v1")
+app.include_router(supervisor_router, prefix="/api/v1")
 
 
 # --------------------------------------------------
