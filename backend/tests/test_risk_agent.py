@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from backend.main import app
@@ -64,18 +65,20 @@ class TestRiskAndFundamentalAgents(unittest.TestCase):
         self.assertIn("/analysis/risk/{ticker}", route_paths)
         self.assertIn("/analysis/fundamental/{ticker}", route_paths)
 
+        dummy_user = SimpleNamespace(user_id="00000000-0000-0000-0000-000000000001")
         post_res = analyze_risk(
             RiskAnalysisRequest(
                 ticker="INFY",
                 historical_volatility=18.5,
                 maximum_drawdown=0.12,
-            )
+            ),
+            current_user=dummy_user,
         )
         self.assertEqual(post_res.ticker, "INFY")
         self.assertEqual(post_res.risk_level, "moderate")
 
         with patch("backend.app.routers.analysis.run_risk_from_db", return_value=post_res):
-            get_res = analyze_risk_db(ticker="INFY", period="1y", db=None)
+            get_res = analyze_risk_db(ticker="INFY", period="1y", current_user=dummy_user, db=None)
             self.assertEqual(get_res.ticker, "INFY")
             self.assertEqual(get_res.risk_level, "moderate")
 

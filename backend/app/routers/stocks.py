@@ -73,7 +73,12 @@ def get_stock_history(
     Module 2: Retrieve Pandas-validated OHLCV historical price series.
     """
     data = market_service.get_stock_data_and_cache(db, ticker, period=period)
-    return data.get("historical_data", [])
+    if not data or not data.get("historical_data"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No historical price data found for ticker '{ticker}'"
+        )
+    return data["historical_data"]
 
 @router.get("/{ticker}/quote", response_model=StockMetadataSchema)
 def get_stock_quote(
@@ -84,4 +89,10 @@ def get_stock_quote(
     Module 2: Retrieve real-time/latest quote and metadata for a company.
     """
     data = market_service.get_stock_data_and_cache(db, ticker, period="1mo")
-    return data.get("metadata")
+    meta = data.get("metadata") if data else None
+    if not meta or not meta.get("current_price"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Could not retrieve quote for ticker '{ticker}'"
+        )
+    return meta

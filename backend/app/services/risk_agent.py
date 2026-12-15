@@ -145,23 +145,32 @@ class RiskAgentService:
         if request.missing_data:
             limitations.extend(request.missing_data)
 
+        company_label = company_name or request.ticker.upper().strip()
         alternative_scenarios = [
-            "Downside scenario: Macroeconomic or sector headwinds could widen volatility and push drawdowns beyond historical levels.",
-            "Base scenario: Price fluctuations remain consistent with observed historical volatility while fundamentals track recent trends.",
-            "Upside/mitigation scenario: Earnings resilience or favourable corporate developments could reduce perceived risk over time.",
+            f"Downside scenario for {company_label}: Sector or earnings headwinds could amplify volatility above {volatility:.1f}% and deepen drawdowns."
+            if volatility is not None
+            else f"Downside scenario for {company_label}: Macro or sector headwinds could trigger sharper price drawdowns.",
+            f"Base scenario for {company_label}: Price swings track observed historical variability while business metrics follow recent operating trends.",
+            f"Upside/mitigation scenario for {company_label}: Resilient margins, lower leverage, or favourable corporate announcements could moderate risk.",
         ]
         if request.agent_conflicts:
             alternative_scenarios.insert(
                 0,
-                "Divergence scenario: Conflicting technical, fundamental, or news signals suggest elevated uncertainty until upcoming catalysts clarify direction.",
+                f"Divergence scenario for {company_label}: Conflicting signals across agents indicate elevated near-term uncertainty until upcoming catalysts resolve the disagreement.",
             )
 
         vol_txt = f"{volatility:.2f}% annualized volatility" if volatility is not None else "unavailable volatility"
-        dd_txt = f"{drawdown * 100:.2f}% maximum drawdown" if drawdown is not None else "unavailable maximum drawdown"
+        dd_pct = round(drawdown * 100, 2) if drawdown is not None else None
+        dd_txt = f"{dd_pct:.2f}% maximum drawdown" if dd_pct is not None else "unavailable maximum drawdown"
         explanation = (
             f"Overall risk is assessed as {overall_risk.replace('_', ' ').upper()} based on {vol_txt} "
             f"and {dd_txt}. This assessment summarizes historical market variability and cross-agent findings "
             "and is not a guarantee of future stock performance."
+        )
+        risk_basis = (
+            "Scoring basis: Volatility (<15%=1, <30%=2, <50%=3, >=50%=4), "
+            "Max Drawdown (<10%=1, <20%=2, <35%=3, >=35%=4), and >=2 financial risk flags (=3). "
+            "Average score: low (<1.5), moderate (<2.5), high (<3.5), very_high (>=3.5)."
         )
 
         return RiskAnalysisResponse(
@@ -170,6 +179,7 @@ class RiskAgentService:
             risk_level=overall_risk,  # type: ignore[arg-type]
             historical_volatility=volatility,
             maximum_drawdown=drawdown,
+            maximum_drawdown_pct=dd_pct,
             volatility_period=volatility_period,
             observations_count=observations_count,
             financial_risks=request.financial_risks,
@@ -178,6 +188,7 @@ class RiskAgentService:
             alternative_scenarios=alternative_scenarios,
             agent_conflicts=request.agent_conflicts,
             explanation=explanation,
+            risk_basis=risk_basis,
             warnings=warnings,
             data_limitations=list(dict.fromkeys(limitations)),
         )
@@ -197,6 +208,7 @@ def run_risk_from_db(db, ticker: str, period: str = "1y") -> RiskAnalysisRespons
     from backend.app.schemas.news import NewsAnalysisRequest
     from backend.app.services.fundamental_agent import _normalize_yf_symbol, run_fundamental_from_db
     from backend.app.services.news_agent import news_agent
+    from backend.app.services.supervisor_market_context import filter_prices_by_period
     from backend.app.services.technical_agent import technical_agent
     from backend.app.schemas.technical import TechnicalAnalysisRequest
 
@@ -222,18 +234,19 @@ def run_risk_from_db(db, ticker: str, period: str = "1y") -> RiskAnalysisRespons
             .order_by(HistoricalPrice.date.asc())
             .all()
         )
-        for r in rows:
-            historical_records.append(
-                {
-                    "date": str(r.date),
-                    "open": float(r.open),
-                    "high": float(r.high),
-                    "low": float(r.low),
-                    "close": float(r.close),
-                    "volume": int(r.volume),
-                }
-            )
-            close_prices.append(float(r.close))
+        raw_records = [
+            {
+                "date": str(r.date),
+                "open": float(r.open),
+                "high": float(r.high),
+                "low": float(r.low),
+                "close": float(r.close),
+                "volume": int(r.volume),
+            }
+            for r in rows
+        ]
+        historical_records = filter_prices_by_period(raw_records, period)
+        close_prices = [float(r["close"]) for r in historical_records]
 
     # Live yfinance fallback when DB has fewer than 20 historical prices
     if len(close_prices) < 20:
@@ -297,6 +310,14 @@ def run_risk_from_db(db, ticker: str, period: str = "1y") -> RiskAnalysisRespons
         if fund_res.roe is not None and fund_res.roe < 8:
             financial_risks.append(
                 f"Subdued capital efficiency: Return on Equity (ROE) is {fund_res.roe}%."
+            )
+        if getattr(fund_res, "revenue_growth_pct", None) is not None and fund_res.revenue_growth_pct < 0:
+            financial_risks.append(
+                f"Declining top-line performance: revenue contracted by {abs(fund_res.revenue_growth_pct)}% vs prior period."
+            )
+        if getattr(fund_res, "earnings_growth_pct", None) is not None and fund_res.earnings_growth_pct < 0:
+            financial_risks.append(
+                f"Declining earnings performance: net income dropped by {abs(fund_res.earnings_growth_pct)}% vs prior period."
             )
         if fund_res.warnings:
             financial_risks.extend(fund_res.warnings)

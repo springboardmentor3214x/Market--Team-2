@@ -150,6 +150,13 @@ def _build_historical_comparison(net_margin: Optional[float], roe: Optional[floa
 
 # ── Agent class ───────────────────────────────────────────────────────────────
 
+FUNDAMENTAL_THRESHOLD_DOC = (
+    "Thresholds: STRONG (avg score >= 0.6), MODERATE (>= 0.2), MIXED (>= -0.2), WEAK (< -0.2); "
+    "scoring Net Margin (>10% = +1, >0% = 0, <=0% = -1), ROE (>15% = +1, >0% = 0, <=0% = -1), "
+    "Debt/Assets (<40% = +1, <70% = 0, >=70% = -1)."
+)
+
+
 class FundamentalAgentService:
 
     def analyze(
@@ -167,6 +174,14 @@ class FundamentalAgentService:
         debt_to_equity = _calc_debt_to_equity(request.total_debt, request.shareholders_equity)
         asset_turnover = _calc_asset_turnover(request.revenue, request.total_assets)
 
+        # Handle negative or zero shareholders' equity cleanly (B23)
+        if request.shareholders_equity is not None and request.shareholders_equity < 0:
+            roe = None
+            debt_to_equity = None
+            warnings.append(
+                "Shareholders' equity is negative — ROE and debt-to-equity ratios are omitted as not meaningful."
+            )
+
         # Use provided ratios if direct calculation isn't possible
         final_pe  = request.pe_ratio
         final_pb  = request.pb_ratio
@@ -174,7 +189,7 @@ class FundamentalAgentService:
 
         if roe is not None:
             final_roe_pct = round(roe * 100, 2)
-        elif request.roe is not None:
+        elif request.roe is not None and (request.shareholders_equity is None or request.shareholders_equity > 0):
             final_roe_pct = request.roe   # use pre-calculated value from request
 
         # ── Step 2: Track data limitations ───────────────────────────────────
@@ -182,8 +197,8 @@ class FundamentalAgentService:
             limitations.append("Revenue not provided — net margin cannot be calculated.")
         if request.net_income is None:
             limitations.append("Net income not provided — profitability metrics are limited.")
-        if request.shareholders_equity is None or request.shareholders_equity == 0:
-            limitations.append("Shareholders equity not provided or zero — ROE and debt-to-equity unavailable.")
+        if request.shareholders_equity is None or request.shareholders_equity <= 0:
+            limitations.append("Shareholders equity not provided or non-positive — ROE and debt-to-equity unavailable.")
         if request.total_assets is None or request.total_assets == 0:
             limitations.append("Total assets not provided — debt-to-assets and asset turnover unavailable.")
         if request.total_debt is None:
@@ -214,8 +229,7 @@ class FundamentalAgentService:
 
         # ── Step 5: Determine peer comparison note ───────────────────────────
         peer_note = (
-            "Peer comparison requires sector benchmark data. "
-            "This will be integrated in the consolidated multi-agent report."
+            "Peer comparison requires sector benchmark data from comparable companies."
         )
 
         signal = _determine_signal(net_margin, roe, debt_to_assets)
@@ -240,6 +254,7 @@ class FundamentalAgentService:
             asset_turnover=round(asset_turnover, 4) if asset_turnover is not None else None,
             historical_comparison=historical_note,
             peer_comparison=peer_note,
+            threshold_basis=FUNDAMENTAL_THRESHOLD_DOC,
             warnings=warnings,
             data_limitations=limitations,
         )
@@ -285,13 +300,17 @@ def _normalize_yf_symbol(ticker: str) -> str:
     return clean
 
 
-def _extract_latest_yf_statement(df) -> dict:
-    """Extracts the most recent column from a yfinance financial statement DataFrame."""
+def _extract_yf_periods(df, max_periods: int = 2) -> list:
+    """Extracts up to max_periods (date_str, dict) columns from a yfinance statement DataFrame."""
     if df is None or getattr(df, "empty", True):
-        return {}
-    latest_col = df.columns[0]
-    series = df[latest_col].dropna()
-    return {str(k): float(v) for k, v in series.items() if v is not None}
+        return []
+    periods = []
+    for col in list(df.columns)[:max_periods]:
+        series = df[col].dropna()
+        data = {str(k): float(v) for k, v in series.items() if v is not None}
+        if data:
+            periods.append((str(col)[:10], data))
+    return periods
 
 
 def run_fundamental_from_db(
@@ -300,19 +319,11 @@ def run_fundamental_from_db(
     auto_fetch: bool = True,
 ) -> FundamentalAnalysisResponse:
     """
-    Fully automatic DB-driven fundamental analysis (with optional live yfinance fallback).
-
-    Flow:
-      1. Fetch StockMetadata  → company name, P/E, market cap (from stock_metadata table)
-      2. Fetch FinancialStatement JSONB rows → income & balance sheet data
-      3. If missing in DB and auto_fetch=True, retrieve from yfinance
-      4. Extract financial values using flexible key lookup
-      5. Derive P/B from market_cap ÷ equity when not stored directly
-      6. Build FundamentalAnalysisRequest and run existing analyze()
+    Fully automatic DB-driven fundamental analysis (with multi-period comparison,
+    peer comparison, staleness detection, and optional live yfinance fallback).
     """
+    from datetime import date as _date, datetime as _dt
     from backend.app.models.market_data import StockMetadata
-
-    # Root-level FinancialStatement uses database.Base (Module 2 work)
     from models import FinancialStatement
 
     ticker = ticker.upper().strip()
@@ -326,38 +337,46 @@ def run_fundamental_from_db(
         meta = db.query(StockMetadata).filter(StockMetadata.ticker.in_(candidate_tickers)).first()
 
     company_name = meta.name if (meta and meta.name) else None
+    sector = meta.sector if meta else None
+    currency = meta.currency if meta else None
+    data_source = meta.data_source if meta else None
     pe_ratio = float(meta.pe_ratio) if (meta and meta.pe_ratio) else None
     market_cap = float(meta.market_cap) if (meta and meta.market_cap) else None
     pb_ratio = None
 
-    # ── Step 2: Income Statement (most recent period) ─────────────────────────
-    income_row = None
-    balance_row = None
+    # ── Step 2: Multi-period Income Statements & Balance Sheets ───────────────
+    income_rows = []
+    balance_rows = []
     if db is not None:
-        income_row = (
+        income_rows = (
             db.query(FinancialStatement)
             .filter(
                 FinancialStatement.ticker_symbol.in_(candidate_tickers),
                 FinancialStatement.statement_type == "INCOME_STATEMENT"
             )
             .order_by(FinancialStatement.period_ending.desc())
-            .first()
+            .limit(2)
+            .all()
         )
-        balance_row = (
+        balance_rows = (
             db.query(FinancialStatement)
             .filter(
                 FinancialStatement.ticker_symbol.in_(candidate_tickers),
                 FinancialStatement.statement_type == "BALANCE_SHEET"
             )
             .order_by(FinancialStatement.period_ending.desc())
-            .first()
+            .limit(2)
+            .all()
         )
 
-    income_data = dict(income_row.statement_data) if income_row else {}
-    balance_data = dict(balance_row.statement_data) if balance_row else {}
+    income_periods = [(str(r.period_ending), dict(r.statement_data)) for r in income_rows if r.statement_data]
+    balance_periods = [(str(r.period_ending), dict(r.statement_data)) for r in balance_rows if r.statement_data]
+    if income_rows:
+        currency = currency or income_rows[0].currency
+        data_source = data_source or income_rows[0].data_source
 
     # ── Step 3: Live yfinance fallback if DB lacks metadata or statements ─────
-    if auto_fetch and (not meta or not income_data or not balance_data):
+    if auto_fetch and (not meta or not income_periods or not balance_periods):
         try:
             import yfinance as yf
             t_obj = yf.Ticker(yf_symbol)
@@ -365,65 +384,74 @@ def run_fundamental_from_db(
             if not info and yf_symbol != ticker:
                 t_obj = yf.Ticker(ticker)
                 info = t_obj.info or {}
-            if not company_name:
-                company_name = info.get("longName") or info.get("shortName")
+            company_name = company_name or info.get("longName") or info.get("shortName")
+            sector = sector or info.get("sector")
+            currency = currency or info.get("currency")
             if pe_ratio is None and info.get("trailingPE") is not None:
                 pe_ratio = float(info["trailingPE"])
             if market_cap is None and info.get("marketCap") is not None:
                 market_cap = float(info["marketCap"])
             if pb_ratio is None and info.get("priceToBook") is not None:
                 pb_ratio = float(info["priceToBook"])
-            if not income_data:
-                income_data = _extract_latest_yf_statement(t_obj.financials)
-            if not balance_data:
-                balance_data = _extract_latest_yf_statement(t_obj.balance_sheet)
+            if not income_periods:
+                income_periods = _extract_yf_periods(t_obj.financials, max_periods=2)
+                if income_periods:
+                    data_source = data_source or "Yahoo Finance"
+            if not balance_periods:
+                balance_periods = _extract_yf_periods(t_obj.balance_sheet, max_periods=2)
+                if balance_periods:
+                    data_source = data_source or "Yahoo Finance"
         except Exception:
+            pass
+
+    income_data = income_periods[0][1] if income_periods else {}
+    balance_data = balance_periods[0][1] if balance_periods else {}
+    reporting_period = (
+        income_periods[0][0] if income_periods else (balance_periods[0][0] if balance_periods else None)
+    )
+
+    # Check staleness of latest financial statement (> 450 days) (B22)
+    if reporting_period:
+        try:
+            rep_dt = _dt.strptime(reporting_period[:10], "%Y-%m-%d").date()
+            if (_date.today() - rep_dt).days > 450:
+                limitations.append(
+                    f"Latest financial statement period ({reporting_period}) is over 15 months old and may be outdated."
+                )
+        except ValueError:
             pass
 
     if not meta and not company_name:
         limitations.append(
             f"No company metadata found for {ticker}. "
-            "Run POST /stocks/fetch/{ticker} first to populate the database."
+            "Run GET /stocks/{ticker} first to populate the database."
         )
     if not income_data:
-        limitations.append(
-            "No income statement found in DB or live feed. "
-            "Run the Module 2 market data fetch to populate financial statements."
-        )
+        limitations.append("No income statement found in DB or live feed.")
     if not balance_data:
-        limitations.append(
-            "No balance sheet found in DB or live feed. "
-            "Run the Module 2 market data fetch to populate financial statements."
-        )
+        limitations.append("No balance sheet found in DB or live feed.")
 
     # ── Step 4: Extract values with flexible key lookup ───────────────────────
-    revenue = _safe_get(
-        income_data,
-        "Total Revenue", "totalRevenue", "Revenue"
-    )
-    net_income = _safe_get(
-        income_data,
-        "Net Income", "netIncome",
+    rev_keys = ("Total Revenue", "totalRevenue", "Revenue")
+    ni_keys = (
+        "Net Income",
+        "netIncome",
         "Net Income Common Stockholders",
-        "Net Income From Continuing Operation Net Minority Interest"
+        "Net Income From Continuing Operation Net Minority Interest",
     )
-    total_assets = _safe_get(
-        balance_data,
-        "Total Assets", "totalAssets"
-    )
-    total_debt = _safe_get(
-        balance_data,
-        "Total Debt", "totalDebt",
-        "Long Term Debt", "longTermDebt"
-    )
+    revenue = _safe_get(income_data, *rev_keys)
+    net_income = _safe_get(income_data, *ni_keys)
+    total_assets = _safe_get(balance_data, "Total Assets", "totalAssets")
+    total_debt = _safe_get(balance_data, "Total Debt", "totalDebt", "Long Term Debt", "longTermDebt")
     equity = _safe_get(
         balance_data,
         "Total Equity Gross Minority Interest",
-        "Stockholders Equity", "totalStockholderEquity",
-        "Total Stockholder Equity", "stockholdersEquity"
+        "Stockholders Equity",
+        "totalStockholderEquity",
+        "Total Stockholder Equity",
+        "stockholdersEquity",
     )
 
-    # ── Step 5: Derive P/B ratio from market_cap ÷ equity when needed ─────────
     if pb_ratio is None and market_cap and equity and equity > 0:
         raw_pb = market_cap / equity
         if 0.1 <= raw_pb <= 108:
@@ -431,10 +459,9 @@ def run_fundamental_from_db(
         else:
             limitations.append(
                 "P/B ratio could not be calculated reliably — "
-                "unit mismatch between market_cap and equity values in DB."
+                "unit mismatch between market_cap and equity values."
             )
 
-    # ── Step 6: Build request and run existing analyze() ─────────────────────
     request = FundamentalAnalysisRequest(
         ticker=ticker,
         company_name=company_name or ticker,
@@ -446,7 +473,57 @@ def run_fundamental_from_db(
         pe_ratio=pe_ratio,
         pb_ratio=pb_ratio,
     )
-
     response = fundamental_agent.analyze(request)
+    response.reporting_period = reporting_period
+    response.currency = currency
+    response.data_source = data_source
+
+    # ── Step 5: Multi-period historical growth comparison (B17, B18) ──────────
+    if len(income_periods) >= 2:
+        prev_period_date, prev_inc = income_periods[1]
+        prev_rev = _safe_get(prev_inc, *rev_keys)
+        prev_ni = _safe_get(prev_inc, *ni_keys)
+        hist_parts = []
+        if revenue is not None and prev_rev and prev_rev != 0:
+            rev_growth = round(((revenue - prev_rev) / abs(prev_rev)) * 100, 2)
+            response.revenue_growth_pct = rev_growth
+            direction = "grew" if rev_growth >= 0 else "declined"
+            hist_parts.append(
+                f"Revenue {direction} by {abs(rev_growth)}% compared to {prev_period_date}."
+            )
+        if net_income is not None and prev_ni and prev_ni != 0:
+            ni_growth = round(((net_income - prev_ni) / abs(prev_ni)) * 100, 2)
+            response.earnings_growth_pct = ni_growth
+            direction = "increased" if ni_growth >= 0 else "decreased"
+            hist_parts.append(
+                f"Net income {direction} by {abs(ni_growth)}% compared to {prev_period_date}."
+            )
+        if hist_parts:
+            response.historical_comparison = " ".join(hist_parts)
+
+    # ── Step 6: Sector peer comparison from DB when comparable peers exist (B20)
+    if db is not None and sector:
+        try:
+            peers = (
+                db.query(StockMetadata)
+                .filter(
+                    StockMetadata.sector == sector,
+                    StockMetadata.ticker.notin_(candidate_tickers),
+                )
+                .limit(5)
+                .all()
+            )
+            peer_pes = [float(p.pe_ratio) for p in peers if p.pe_ratio is not None]
+            if peer_pes and pe_ratio is not None:
+                avg_peer_pe = round(sum(peer_pes) / len(peer_pes), 2)
+                peer_names = ", ".join(p.ticker for p in peers[:3])
+                rel = "above" if pe_ratio > avg_peer_pe else "below"
+                response.peer_comparison = (
+                    f"Compared with {len(peer_pes)} {sector} peer(s) ({peer_names}, avg P/E {avg_peer_pe}), "
+                    f"{ticker}'s P/E ({round(pe_ratio, 2)}) trades {rel} the peer average."
+                )
+        except Exception:
+            pass
+
     response.data_limitations.extend(limitations)
     return response
