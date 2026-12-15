@@ -18,7 +18,7 @@ KNOWN_INDIAN_TICKERS = {"INFY", "TCS", "RELIANCE", "HDFCBANK", "TATAMOTORS", "WI
 
 @dataclass
 class SharedMarketContext:
-    """Validated shared market identity, metadata, financials, and OHLCV prices."""
+    """Validated shared market identity, metadata, multi-period financials, and OHLCV prices."""
 
     requested_ticker: str
     bare_ticker: str
@@ -28,11 +28,13 @@ class SharedMarketContext:
     company_name: str
     sector: Optional[str] = None
     industry: Optional[str] = None
+    currency: Optional[str] = None
+    data_source: Optional[str] = None
     pe_ratio: Optional[float] = None
     pb_ratio: Optional[float] = None
     market_cap: Optional[float] = None
-    income_data: Dict[str, Any] = field(default_factory=dict)
-    balance_data: Dict[str, Any] = field(default_factory=dict)
+    income_periods: List[Tuple[str, Dict[str, Any]]] = field(default_factory=list)
+    balance_periods: List[Tuple[str, Dict[str, Any]]] = field(default_factory=list)
     historical_prices: List[Dict[str, Any]] = field(default_factory=list)
     data_sources: List[str] = field(default_factory=list)
     retrieved_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -67,37 +69,43 @@ def resolve_ticker_and_market(ticker: str, market: str = "AUTO") -> Tuple[str, s
 def filter_prices_by_period(
     records: List[Dict[str, Any]],
     period: str,
+    reference_date: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
-    """Filters OHLCV records to the requested lookback window and sorts oldest -> newest."""
+    """
+    Filters OHLCV records to the requested lookback window relative to today's UTC date
+    (R08), rejecting outdated cached data outside the window, and sorts oldest -> newest.
+    """
     if not records:
         return []
 
     days = PERIOD_DAYS_MAP.get(period, 180)
+    ref_date = (reference_date or datetime.now(timezone.utc)).date()
+    cutoff_date = ref_date - timedelta(days=days)
+
     parsed_dates: List[Tuple[datetime, Dict[str, Any]]] = []
     for rec in records:
         raw_date = str(rec.get("date") or "")[:10]
         try:
             dt = datetime.strptime(raw_date, "%Y-%m-%d")
-            parsed_dates.append((dt, rec))
+            if dt.date() >= cutoff_date:
+                parsed_dates.append((dt, rec))
         except ValueError:
             continue
 
-    if not parsed_dates:
-        return records
-
     parsed_dates.sort(key=lambda pair: pair[0])
-    latest_dt = parsed_dates[-1][0]
-    cutoff_dt = latest_dt - timedelta(days=days)
-    filtered = [rec for dt, rec in parsed_dates if dt >= cutoff_dt]
-    return filtered
+    return [rec for _, rec in parsed_dates]
 
 
-def _extract_latest_yf_statement(df: Any) -> Dict[str, Any]:
+def _extract_yf_periods(df: Any, max_periods: int = 2) -> List[Tuple[str, Dict[str, Any]]]:
     if df is None or getattr(df, "empty", True):
-        return {}
-    latest_col = df.columns[0]
-    series = df[latest_col].dropna()
-    return {str(k): float(v) for k, v in series.items() if v is not None}
+        return []
+    periods: List[Tuple[str, Dict[str, Any]]] = []
+    for col in list(df.columns)[:max_periods]:
+        series = df[col].dropna()
+        data = {str(k): float(v) for k, v in series.items() if v is not None}
+        if data:
+            periods.append((str(col)[:10], data))
+    return periods
 
 
 def fetch_shared_market_context(
@@ -108,8 +116,8 @@ def fetch_shared_market_context(
     company_name: Optional[str] = None,
 ) -> SharedMarketContext:
     """
-    Loads company metadata, financial statements, and period-filtered OHLCV prices ONCE
-    into shared state so downstream agents do not repeat external API calls.
+    Loads company metadata, multi-period financial statements, and fresh period-filtered
+    OHLCV prices ONCE into shared state so downstream agents do not repeat external API calls.
     """
     bare_ticker, yf_symbol, resolved_market = resolve_ticker_and_market(ticker, market)
     candidate_tickers = list(dict.fromkeys([ticker.strip().upper(), yf_symbol, bare_ticker]))
@@ -117,11 +125,13 @@ def fetch_shared_market_context(
     resolved_name = company_name
     sector: Optional[str] = None
     industry: Optional[str] = None
+    currency: Optional[str] = None
+    primary_source: Optional[str] = None
     pe_ratio: Optional[float] = None
     pb_ratio: Optional[float] = None
     market_cap: Optional[float] = None
-    income_data: Dict[str, Any] = {}
-    balance_data: Dict[str, Any] = {}
+    income_periods: List[Tuple[str, Dict[str, Any]]] = []
+    balance_periods: List[Tuple[str, Dict[str, Any]]] = []
     historical_prices: List[Dict[str, Any]] = []
     sources: List[str] = []
 
@@ -135,6 +145,8 @@ def fetch_shared_market_context(
                 resolved_name = resolved_name or meta.name
                 sector = meta.sector
                 industry = meta.industry
+                currency = meta.currency
+                primary_source = meta.data_source
                 pe_ratio = float(meta.pe_ratio) if meta.pe_ratio is not None else None
                 market_cap = float(meta.market_cap) if meta.market_cap is not None else None
                 if meta.exchange:
@@ -160,36 +172,48 @@ def fetch_shared_market_context(
                     for r in rows
                 ]
                 historical_prices = filter_prices_by_period(raw_db_prices, period)
-                sources.append("DB:HistoricalPrice")
+                if historical_prices:
+                    sources.append("DB:HistoricalPrice")
 
-            income_row = (
+            inc_rows = (
                 db.query(FinancialStatement)
                 .filter(
                     FinancialStatement.ticker_symbol.in_(candidate_tickers),
                     FinancialStatement.statement_type == "INCOME_STATEMENT",
                 )
                 .order_by(FinancialStatement.period_ending.desc())
-                .first()
+                .limit(2)
+                .all()
             )
-            balance_row = (
+            bal_rows = (
                 db.query(FinancialStatement)
                 .filter(
                     FinancialStatement.ticker_symbol.in_(candidate_tickers),
                     FinancialStatement.statement_type == "BALANCE_SHEET",
                 )
                 .order_by(FinancialStatement.period_ending.desc())
-                .first()
+                .limit(2)
+                .all()
             )
-            if income_row and income_row.statement_data:
-                income_data = dict(income_row.statement_data)
-            if balance_row and balance_row.statement_data:
-                balance_data = dict(balance_row.statement_data)
+            income_periods = [(str(r.period_ending), dict(r.statement_data)) for r in inc_rows if r.statement_data]
+            balance_periods = [(str(r.period_ending), dict(r.statement_data)) for r in bal_rows if r.statement_data]
+            if inc_rows:
+                currency = currency or inc_rows[0].currency
+                primary_source = primary_source or inc_rows[0].data_source
         except Exception:
             logger.exception("Error loading shared market context from DB for %s", ticker)
 
-    # Single bounded live fallback only for missing metadata/statements/prices
-    need_live_prices = len(historical_prices) < 20
-    need_live_info = not resolved_name or not sector or not income_data or not balance_data
+    # Check price freshness against today's date (R08): refresh if missing or latest date > 7 days old
+    prices_stale = True
+    if historical_prices:
+        try:
+            newest_dt = datetime.strptime(str(historical_prices[-1]["date"])[:10], "%Y-%m-%d")
+            prices_stale = (datetime.now(timezone.utc).replace(tzinfo=None) - newest_dt).days > 7
+        except ValueError:
+            prices_stale = True
+
+    need_live_prices = len(historical_prices) < 20 or prices_stale
+    need_live_info = not resolved_name or not sector or not income_periods or not balance_periods
     if need_live_prices or need_live_info:
         try:
             import yfinance as yf
@@ -220,17 +244,19 @@ def fetch_shared_market_context(
                 resolved_name = resolved_name or info.get("longName") or info.get("shortName")
                 sector = sector or info.get("sector")
                 industry = industry or info.get("industry")
+                currency = currency or info.get("currency")
                 if pe_ratio is None and info.get("trailingPE") is not None:
                     pe_ratio = float(info["trailingPE"])
                 if pb_ratio is None and info.get("priceToBook") is not None:
                     pb_ratio = float(info["priceToBook"])
                 if market_cap is None and info.get("marketCap") is not None:
                     market_cap = float(info["marketCap"])
-                if not income_data:
-                    income_data = _extract_latest_yf_statement(t_obj.financials)
-                if not balance_data:
-                    balance_data = _extract_latest_yf_statement(t_obj.balance_sheet)
-                if info or income_data or balance_data:
+                if not income_periods:
+                    income_periods = _extract_yf_periods(t_obj.financials, max_periods=2)
+                if not balance_periods:
+                    balance_periods = _extract_yf_periods(t_obj.balance_sheet, max_periods=2)
+                if info or income_periods or balance_periods:
+                    primary_source = primary_source or "Yahoo Finance"
                     sources.append("yfinance:Fundamentals")
         except Exception as exc:
             logger.warning("Shared live yfinance lookup failed for %s: %s", yf_symbol, exc)
@@ -244,11 +270,13 @@ def fetch_shared_market_context(
         company_name=resolved_name or bare_ticker,
         sector=sector,
         industry=industry,
+        currency=currency,
+        data_source=primary_source,
         pe_ratio=pe_ratio,
         pb_ratio=pb_ratio,
         market_cap=market_cap,
-        income_data=income_data,
-        balance_data=balance_data,
+        income_periods=income_periods,
+        balance_periods=balance_periods,
         historical_prices=historical_prices,
         data_sources=list(dict.fromkeys(sources)),
     )

@@ -57,6 +57,29 @@ def _normalize_bare_ticker(ticker: str) -> str:
     return clean.split(".")[0]
 
 
+def _extract_exchange_suffix(ticker: str) -> str:
+    clean = ticker.strip().upper()
+    for suffix in (".NS", ".BO", ".BSE", ".NSE"):
+        if clean.endswith(suffix):
+            return ".BO" if suffix in {".BO", ".BSE"} else ".NS"
+    return ""
+
+
+def _tickers_compatible(expected_ticker: str, returned_ticker: str) -> bool:
+    """
+    Checks ticker identity AND prevents cross-exchange mismatches (R07):
+    - Bare symbols must match.
+    - If both tickers specify an exchange suffix (.NS vs .BO), suffixes must match.
+    """
+    if _normalize_bare_ticker(expected_ticker) != _normalize_bare_ticker(returned_ticker):
+        return False
+    exp_suf = _extract_exchange_suffix(expected_ticker)
+    ret_suf = _extract_exchange_suffix(returned_ticker)
+    if exp_suf and ret_suf and exp_suf != ret_suf:
+        return False
+    return True
+
+
 def _find_non_finite_numbers(value: Any, path: str = "") -> List[str]:
     """Recursively detects NaN and +/-Infinity values in validated payloads."""
     issues: List[str] = []
@@ -244,10 +267,10 @@ def validate_agent_output(
     preserved_warnings = list(validated_data.get("warnings") or [])
     preserved_limitations = list(validated_data.get("data_limitations") or [])
 
-    # Check ticker consistency (A14)
+    # Check ticker consistency & exchange compatibility (A14, R07)
     if expected_ticker:
         returned_ticker = str(validated_data.get("ticker") or "").strip()
-        if _normalize_bare_ticker(returned_ticker) != _normalize_bare_ticker(expected_ticker):
+        if not _tickers_compatible(expected_ticker, returned_ticker):
             return AgentValidationResult(
                 agent=agent_name,
                 status="invalid",

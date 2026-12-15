@@ -3,12 +3,17 @@ import numpy as np
 import pandas as pd
 
 
-def calculate_indicators(historical_data):
+def calculate_indicators(
+    historical_data,
+    sma_period: int = 20,
+    ema_period: int = 12,
+    rsi_period: int = 14,
+):
     """
     Calculate technical indicators from historical OHLCV data.
 
-    Required fields:
-    date, open, high, low, close, volume
+    Always computes canonical SMA_5/20/50, EMA_12/26, RSI_14, MACD(12,26,9),
+    and 20-day annualized log-return volatility, plus requested custom periods (R05).
     """
 
     if not historical_data:
@@ -152,6 +157,20 @@ def calculate_indicators(historical_data):
         * np.sqrt(252)
         * 100
     )
+
+    # 6. Support custom requested periods without silent substitution (R05)
+    if f"SMA_{sma_period}" not in df.columns:
+        df[f"SMA_{sma_period}"] = close.rolling(window=sma_period, min_periods=sma_period).mean()
+    if f"EMA_{ema_period}" not in df.columns:
+        df[f"EMA_{ema_period}"] = close.ewm(span=ema_period, adjust=False, min_periods=ema_period).mean()
+    if f"RSI_{rsi_period}" not in df.columns:
+        c_gain = gain.ewm(alpha=1 / rsi_period, adjust=False, min_periods=rsi_period).mean()
+        c_loss = loss.ewm(alpha=1 / rsi_period, adjust=False, min_periods=rsi_period).mean()
+        c_rs = c_gain / c_loss
+        c_rsi = 100 - (100 / (1 + c_rs))
+        c_rsi.loc[(c_loss == 0) & (c_gain > 0)] = 100
+        c_rsi.loc[(c_loss == 0) & (c_gain == 0)] = 50
+        df[f"RSI_{rsi_period}"] = c_rsi
 
     # Convert missing indicator values to None
     df = df.astype(object).where(

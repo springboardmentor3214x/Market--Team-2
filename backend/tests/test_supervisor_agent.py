@@ -24,6 +24,7 @@ from backend.app.routers.supervisor import (
     get_supervisor_graph,
     run_supervised_research,
     run_supervised_research_by_ticker,
+    start_supervised_research_async,
 )
 from backend.app.schemas.fundamental import FundamentalAnalysisResponse
 from backend.app.schemas.news import NewsAnalysisResponse, NewsArticle
@@ -32,9 +33,17 @@ from backend.app.schemas.supervisor import SupervisorResearchRequest
 from backend.app.schemas.technical import TechnicalAnalysisResponse
 from backend.app.services.supervisor_agent import SupervisorAgentService, supervisor_agent
 from backend.app.services.supervisor_market_context import (
+    SharedMarketContext,
     filter_prices_by_period,
     resolve_ticker_and_market,
 )
+from backend.app.services.supervisor_persistence import (
+    PersistenceError,
+    TaskConflictError,
+    ensure_task_for_user,
+    record_agent_state,
+)
+from backend.app.validators.agent_output_validator import validate_agent_output
 from backend.main import app
 
 
@@ -122,7 +131,8 @@ class TestSupervisorAgentModule7(unittest.TestCase):
         bare_us, yf_us, mkt_us = resolve_ticker_and_market("AAPL", "NASDAQ")
         self.assertEqual((bare_us, yf_us, mkt_us), ("AAPL", "AAPL", "NASDAQ"))
 
-        start = dt.date(2026, 1, 1)
+        today = dt.datetime.now(dt.timezone.utc).date()
+        start = today - dt.timedelta(days=119)
         records = [
             {"date": (start + dt.timedelta(days=i)).isoformat(), "close": 100.0 + i}
             for i in range(120)
@@ -130,6 +140,10 @@ class TestSupervisorAgentModule7(unittest.TestCase):
         filtered_1mo = filter_prices_by_period(records, "1mo")
         self.assertEqual(len(filtered_1mo), 31)
         self.assertLess(len(filtered_1mo), len(records))
+
+        # R08: stale records > 6mo old relative to today are filtered out even if newest in cache is old
+        stale_records = [{"date": "2024-01-10", "close": 100.0}]
+        self.assertEqual(filter_prices_by_period(stale_records, "6mo"), [])
 
     def test_orchestrate_two_companies_full_workflow(self):
         for ticker, company_name in [("INFY", "Infosys Limited"), ("AAPL", "Apple Inc.")]:
@@ -281,12 +295,61 @@ class TestSupervisorAgentModule7(unittest.TestCase):
                 ],
             )
             self.assertEqual(inserted_again, 0)
-            source_count = (
+            source_doc = (
                 db.query(SourceDocument)
                 .filter(SourceDocument.task_id == task_row.task_id)
-                .count()
+                .first()
             )
-            self.assertEqual(source_count, 1)
+            self.assertIsNotNone(source_doc)
+            # R01: published_at reflects actual article date (2026-12-10), not today's timestamp
+            self.assertEqual(source_doc.published_at.date(), dt.date(2026, 12, 10))
+
+            # R09: Reusing task_id with mismatched ticker/market/period raises TaskConflictError
+            with self.assertRaises(TaskConflictError):
+                ensure_task_for_user(
+                    db,
+                    user_a.user_id,
+                    ticker_symbol="AAPL",
+                    market="US",
+                    requested_period="6mo",
+                    task_id=str(task_row.task_id),
+                )
+
+            # R03: Standalone POST /analysis/news checks task ownership
+            from backend.app.routers.analysis import analyze_news
+            from backend.app.schemas.news import NewsAnalysisRequest
+            with self.assertRaises(HTTPException) as ctx_news_owner:
+                analyze_news(
+                    NewsAnalysisRequest(ticker="INFY", task_id=str(task_row.task_id), articles=[]),
+                    current_user=user_b,
+                    db=db,
+                )
+            self.assertEqual(ctx_news_owner.exception.status_code, 403)
+
+            # R10: Persistence errors are not silently swallowed
+            with patch("backend.app.services.supervisor_persistence.upsert_agent_result", side_effect=RuntimeError("DB down")):
+                with self.assertRaises(PersistenceError):
+                    record_agent_state(db, str(task_row.task_id), "news", "completed", attempts=1)
+
+            # R12: Async endpoint returns PENDING task_id immediately for polling
+            from fastapi import BackgroundTasks
+            bg = BackgroundTasks()
+            async_resp = start_supervised_research_async(
+                SupervisorResearchRequest(ticker="INFY", market="NSE", period="6mo"),
+                background_tasks=bg,
+                current_user=user_a,
+                db=db,
+            )
+            self.assertEqual(async_resp.status, "PENDING")
+            self.assertTrue(async_resp.status_url.endswith(async_resp.task_id))
+
+            # R07: Exchange suffix mismatch rejected
+            bad_exch = validate_agent_output(
+                "fundamental",
+                {"ticker": "INFY.BO", "revenue": 1000.0},
+                expected_ticker="INFY.NS",
+            )
+            self.assertFalse(bad_exch.is_valid)
 
             # 3. Polling endpoint works for owning user and blocks cross-user access (403)
             status_resp = get_supervised_task_status(
@@ -340,6 +403,32 @@ class TestSupervisorAgentModule7(unittest.TestCase):
                 db=None,
             )
             self.assertTrue(get_res.ready_for_report)
+
+        # R04: Supervisor Fundamental uses shared multi-period & peer pipeline
+        ctx = SharedMarketContext(
+            requested_ticker="INFY",
+            bare_ticker="INFY",
+            yf_symbol="INFY.NS",
+            market="NSE",
+            period="6mo",
+            company_name="Infosys Limited",
+            sector="IT",
+            currency="INR",
+            data_source="test",
+            income_periods=[
+                ("2026-03-31", {"Total Revenue": 1200.0, "Net Income": 240.0}),
+                ("2025-03-31", {"Total Revenue": 1000.0, "Net Income": 200.0}),
+            ],
+            balance_periods=[
+                ("2026-03-31", {"Total Assets": 3000.0, "Total Debt": 300.0, "Stockholders Equity": 1500.0}),
+            ],
+        )
+        sup_fund_res = self.service.orchestrate(
+            SupervisorResearchRequest(ticker="INFY", agents=["fundamental"]),
+            shared_context_override=ctx,
+        )
+        self.assertEqual(sup_fund_res.fundamental["revenue_growth_pct"], 20.0)
+        self.assertEqual(sup_fund_res.fundamental["earnings_growth_pct"], 20.0)
 
         with patch.object(supervisor_agent, "orchestrate", side_effect=RuntimeError("SECRET_DB_DSN")):
             with self.assertRaises(HTTPException) as ctx_500:

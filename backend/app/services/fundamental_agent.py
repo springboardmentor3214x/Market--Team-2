@@ -313,96 +313,31 @@ def _extract_yf_periods(df, max_periods: int = 2) -> list:
     return periods
 
 
-def run_fundamental_from_db(
-    db,                 # sqlalchemy.orm.Session
+def run_fundamental_from_periods(
+    db,
     ticker: str,
-    auto_fetch: bool = True,
+    company_name: Optional[str],
+    sector: Optional[str],
+    currency: Optional[str],
+    data_source: Optional[str],
+    pe_ratio: Optional[float],
+    pb_ratio: Optional[float],
+    market_cap: Optional[float],
+    income_periods: list,
+    balance_periods: list,
+    has_meta: bool = True,
 ) -> FundamentalAnalysisResponse:
     """
-    Fully automatic DB-driven fundamental analysis (with multi-period comparison,
-    peer comparison, staleness detection, and optional live yfinance fallback).
+    Shared Fundamental Analysis pipeline used by BOTH standalone /analysis/fundamental/{ticker}
+    and the LangGraph Supervisor (ensuring identical multi-period growth & peer comparisons, R04).
     """
     from datetime import date as _date, datetime as _dt
     from backend.app.models.market_data import StockMetadata
-    from models import FinancialStatement
 
     ticker = ticker.upper().strip()
     yf_symbol = _normalize_yf_symbol(ticker)
     candidate_tickers = list(dict.fromkeys([ticker, yf_symbol, ticker.split(".")[0]]))
     limitations = []
-
-    # ── Step 1: Company metadata ──────────────────────────────────────────────
-    meta = None
-    if db is not None:
-        meta = db.query(StockMetadata).filter(StockMetadata.ticker.in_(candidate_tickers)).first()
-
-    company_name = meta.name if (meta and meta.name) else None
-    sector = meta.sector if meta else None
-    currency = meta.currency if meta else None
-    data_source = meta.data_source if meta else None
-    pe_ratio = float(meta.pe_ratio) if (meta and meta.pe_ratio) else None
-    market_cap = float(meta.market_cap) if (meta and meta.market_cap) else None
-    pb_ratio = None
-
-    # ── Step 2: Multi-period Income Statements & Balance Sheets ───────────────
-    income_rows = []
-    balance_rows = []
-    if db is not None:
-        income_rows = (
-            db.query(FinancialStatement)
-            .filter(
-                FinancialStatement.ticker_symbol.in_(candidate_tickers),
-                FinancialStatement.statement_type == "INCOME_STATEMENT"
-            )
-            .order_by(FinancialStatement.period_ending.desc())
-            .limit(2)
-            .all()
-        )
-        balance_rows = (
-            db.query(FinancialStatement)
-            .filter(
-                FinancialStatement.ticker_symbol.in_(candidate_tickers),
-                FinancialStatement.statement_type == "BALANCE_SHEET"
-            )
-            .order_by(FinancialStatement.period_ending.desc())
-            .limit(2)
-            .all()
-        )
-
-    income_periods = [(str(r.period_ending), dict(r.statement_data)) for r in income_rows if r.statement_data]
-    balance_periods = [(str(r.period_ending), dict(r.statement_data)) for r in balance_rows if r.statement_data]
-    if income_rows:
-        currency = currency or income_rows[0].currency
-        data_source = data_source or income_rows[0].data_source
-
-    # ── Step 3: Live yfinance fallback if DB lacks metadata or statements ─────
-    if auto_fetch and (not meta or not income_periods or not balance_periods):
-        try:
-            import yfinance as yf
-            t_obj = yf.Ticker(yf_symbol)
-            info = t_obj.info or {}
-            if not info and yf_symbol != ticker:
-                t_obj = yf.Ticker(ticker)
-                info = t_obj.info or {}
-            company_name = company_name or info.get("longName") or info.get("shortName")
-            sector = sector or info.get("sector")
-            currency = currency or info.get("currency")
-            if pe_ratio is None and info.get("trailingPE") is not None:
-                pe_ratio = float(info["trailingPE"])
-            if market_cap is None and info.get("marketCap") is not None:
-                market_cap = float(info["marketCap"])
-            if pb_ratio is None and info.get("priceToBook") is not None:
-                pb_ratio = float(info["priceToBook"])
-            if not income_periods:
-                income_periods = _extract_yf_periods(t_obj.financials, max_periods=2)
-                if income_periods:
-                    data_source = data_source or "Yahoo Finance"
-            if not balance_periods:
-                balance_periods = _extract_yf_periods(t_obj.balance_sheet, max_periods=2)
-                if balance_periods:
-                    data_source = data_source or "Yahoo Finance"
-        except Exception:
-            pass
 
     income_data = income_periods[0][1] if income_periods else {}
     balance_data = balance_periods[0][1] if balance_periods else {}
@@ -410,7 +345,6 @@ def run_fundamental_from_db(
         income_periods[0][0] if income_periods else (balance_periods[0][0] if balance_periods else None)
     )
 
-    # Check staleness of latest financial statement (> 450 days) (B22)
     if reporting_period:
         try:
             rep_dt = _dt.strptime(reporting_period[:10], "%Y-%m-%d").date()
@@ -421,7 +355,7 @@ def run_fundamental_from_db(
         except ValueError:
             pass
 
-    if not meta and not company_name:
+    if not has_meta and not company_name:
         limitations.append(
             f"No company metadata found for {ticker}. "
             "Run GET /stocks/{ticker} first to populate the database."
@@ -431,7 +365,6 @@ def run_fundamental_from_db(
     if not balance_data:
         limitations.append("No balance sheet found in DB or live feed.")
 
-    # ── Step 4: Extract values with flexible key lookup ───────────────────────
     rev_keys = ("Total Revenue", "totalRevenue", "Revenue")
     ni_keys = (
         "Net Income",
@@ -478,7 +411,6 @@ def run_fundamental_from_db(
     response.currency = currency
     response.data_source = data_source
 
-    # ── Step 5: Multi-period historical growth comparison (B17, B18) ──────────
     if len(income_periods) >= 2:
         prev_period_date, prev_inc = income_periods[1]
         prev_rev = _safe_get(prev_inc, *rev_keys)
@@ -501,7 +433,6 @@ def run_fundamental_from_db(
         if hist_parts:
             response.historical_comparison = " ".join(hist_parts)
 
-    # ── Step 6: Sector peer comparison from DB when comparable peers exist (B20)
     if db is not None and sector:
         try:
             peers = (
@@ -527,3 +458,105 @@ def run_fundamental_from_db(
 
     response.data_limitations.extend(limitations)
     return response
+
+
+def run_fundamental_from_db(
+    db,                 # sqlalchemy.orm.Session
+    ticker: str,
+    auto_fetch: bool = True,
+) -> FundamentalAnalysisResponse:
+    """
+    Fully automatic DB-driven fundamental analysis (with multi-period comparison,
+    peer comparison, staleness detection, and optional live yfinance fallback).
+    """
+    from backend.app.models.market_data import StockMetadata
+    from models import FinancialStatement
+
+    ticker = ticker.upper().strip()
+    yf_symbol = _normalize_yf_symbol(ticker)
+    candidate_tickers = list(dict.fromkeys([ticker, yf_symbol, ticker.split(".")[0]]))
+
+    meta = None
+    if db is not None:
+        meta = db.query(StockMetadata).filter(StockMetadata.ticker.in_(candidate_tickers)).first()
+
+    company_name = meta.name if (meta and meta.name) else None
+    sector = meta.sector if meta else None
+    currency = meta.currency if meta else None
+    data_source = meta.data_source if meta else None
+    pe_ratio = float(meta.pe_ratio) if (meta and meta.pe_ratio) else None
+    market_cap = float(meta.market_cap) if (meta and meta.market_cap) else None
+    pb_ratio = None
+
+    income_rows = []
+    balance_rows = []
+    if db is not None:
+        income_rows = (
+            db.query(FinancialStatement)
+            .filter(
+                FinancialStatement.ticker_symbol.in_(candidate_tickers),
+                FinancialStatement.statement_type == "INCOME_STATEMENT"
+            )
+            .order_by(FinancialStatement.period_ending.desc())
+            .limit(2)
+            .all()
+        )
+        balance_rows = (
+            db.query(FinancialStatement)
+            .filter(
+                FinancialStatement.ticker_symbol.in_(candidate_tickers),
+                FinancialStatement.statement_type == "BALANCE_SHEET"
+            )
+            .order_by(FinancialStatement.period_ending.desc())
+            .limit(2)
+            .all()
+        )
+
+    income_periods = [(str(r.period_ending), dict(r.statement_data)) for r in income_rows if r.statement_data]
+    balance_periods = [(str(r.period_ending), dict(r.statement_data)) for r in balance_rows if r.statement_data]
+    if income_rows:
+        currency = currency or income_rows[0].currency
+        data_source = data_source or income_rows[0].data_source
+
+    if auto_fetch and (not meta or not income_periods or not balance_periods):
+        try:
+            import yfinance as yf
+            t_obj = yf.Ticker(yf_symbol)
+            info = t_obj.info or {}
+            if not info and yf_symbol != ticker:
+                t_obj = yf.Ticker(ticker)
+                info = t_obj.info or {}
+            company_name = company_name or info.get("longName") or info.get("shortName")
+            sector = sector or info.get("sector")
+            currency = currency or info.get("currency")
+            if pe_ratio is None and info.get("trailingPE") is not None:
+                pe_ratio = float(info["trailingPE"])
+            if market_cap is None and info.get("marketCap") is not None:
+                market_cap = float(info["marketCap"])
+            if pb_ratio is None and info.get("priceToBook") is not None:
+                pb_ratio = float(info["priceToBook"])
+            if not income_periods:
+                income_periods = _extract_yf_periods(t_obj.financials, max_periods=2)
+                if income_periods:
+                    data_source = data_source or "Yahoo Finance"
+            if not balance_periods:
+                balance_periods = _extract_yf_periods(t_obj.balance_sheet, max_periods=2)
+                if balance_periods:
+                    data_source = data_source or "Yahoo Finance"
+        except Exception:
+            pass
+
+    return run_fundamental_from_periods(
+        db=db,
+        ticker=ticker,
+        company_name=company_name,
+        sector=sector,
+        currency=currency,
+        data_source=data_source,
+        pe_ratio=pe_ratio,
+        pb_ratio=pb_ratio,
+        market_cap=market_cap,
+        income_periods=income_periods,
+        balance_periods=balance_periods,
+        has_meta=bool(meta),
+    )

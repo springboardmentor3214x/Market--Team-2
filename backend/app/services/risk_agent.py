@@ -34,21 +34,26 @@ SECTOR_RISK_MAP = {
 }
 
 
-def calculate_historical_volatility(close_prices: Sequence[float]) -> Optional[float]:
+def calculate_historical_volatility(
+    close_prices: Sequence[float],
+    window: Optional[int] = None,
+) -> Optional[float]:
     """
-    Calculates annualized historical volatility (%) from daily closing prices.
-    Requires at least 2 valid positive closing prices.
+    Calculates annualized historical log-return volatility (%) matching the canonical
+    Technical Analysis engine (sqrt(252) * 100, ddof=1) (R06).
     """
     series = pd.Series(list(close_prices), dtype="float64").dropna()
     series = series[series > 0]
     if len(series) < 2:
         return None
 
-    returns = series.pct_change().dropna()
-    if len(returns) < 1:
-        return None
+    log_returns = np.log(series / series.shift(1)).dropna()
+    if window is not None and len(log_returns) >= window:
+        log_returns = log_returns.iloc[-window:]
+    if len(log_returns) < 2:
+        return 0.0 if len(log_returns) == 1 and float(log_returns.iloc[0]) == 0.0 else None
 
-    std_dev = float(returns.std(ddof=1))
+    std_dev = float(log_returns.std(ddof=1))
     if math.isnan(std_dev):
         return None
 

@@ -1,22 +1,28 @@
 import logging
+import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from backend.app.core.deps import get_current_user
-from backend.app.db.session import get_db
+from backend.app.db.session import SessionLocal, get_db
 from backend.app.models.user import User
 from backend.app.schemas.supervisor import (
+    AsyncResearchAcceptedResponse,
     MarketLiteral,
     ResearchTaskStatusResponse,
     SupervisorResearchRequest,
     SupervisorResearchResponse,
 )
 from backend.app.services.supervisor_agent import supervisor_agent
+from backend.app.services.supervisor_market_context import resolve_ticker_and_market
 from backend.app.services.supervisor_persistence import (
+    PersistenceError,
+    TaskConflictError,
     TaskNotFoundError,
     TaskOwnershipError,
+    ensure_task_for_user,
     get_task_status_for_user,
 )
 
@@ -28,6 +34,23 @@ router = APIRouter(
 )
 
 
+def _run_background_orchestration(
+    request_data: dict,
+    user_id: uuid.UUID,
+    task_id: str,
+) -> None:
+    """Runs LangGraph Supervisor in a background task with its own isolated DB session."""
+    db = SessionLocal()
+    try:
+        req = SupervisorResearchRequest(**request_data)
+        req.task_id = task_id
+        supervisor_agent.orchestrate(req, db=db, user_id=user_id)
+    except Exception:
+        logger.exception("Background Supervisor run failed for task_id=%s", task_id)
+    finally:
+        db.close()
+
+
 @router.get(
     "/graph",
     summary="Inspect LangGraph Supervisor workflow topology",
@@ -35,6 +58,55 @@ router = APIRouter(
 def get_supervisor_graph():
     """Returns the compiled LangGraph nodes, edges, and conditional routes."""
     return supervisor_agent.get_graph_metadata()
+
+
+@router.post(
+    "/research/async",
+    response_model=AsyncResearchAcceptedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Start asynchronous LangGraph research and return task_id immediately for polling",
+)
+def start_supervised_research_async(
+    payload: SupervisorResearchRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Creates a ResearchTask immediately and executes the LangGraph workflow in the background (R12)."""
+    _, _, resolved_market = resolve_ticker_and_market(payload.ticker, payload.market)
+    try:
+        task_id = ensure_task_for_user(
+            db=db,
+            user_id=current_user.user_id,
+            ticker_symbol=payload.ticker.strip().upper(),
+            market=resolved_market,
+            requested_period=payload.period,
+            task_id=payload.task_id,
+        )
+    except TaskNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except TaskOwnershipError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except TaskConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except PersistenceError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create research task.",
+        )
+
+    background_tasks.add_task(
+        _run_background_orchestration,
+        payload.model_dump(),
+        current_user.user_id,
+        str(task_id),
+    )
+
+    return AsyncResearchAcceptedResponse(
+        task_id=str(task_id),
+        status="PENDING",
+        status_url=f"/supervisor/status/{task_id}",
+    )
 
 
 @router.post(
@@ -62,8 +134,16 @@ def run_supervised_research(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     except TaskOwnershipError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except TaskConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except PersistenceError:
+        logger.exception("Supervisor DB persistence error for user=%s", current_user.user_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Supervisor research persistence failed due to a database error.",
+        )
     except Exception:
         logger.exception("Supervisor orchestration failed for user=%s", current_user.user_id)
         raise HTTPException(
@@ -102,6 +182,12 @@ def run_supervised_research_by_ticker(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except PersistenceError:
+        logger.exception("Supervisor GET persistence error for ticker=%s", ticker)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Supervisor research persistence failed due to a database error.",
+        )
     except Exception:
         logger.exception("Supervisor GET orchestration failed for ticker=%s", ticker)
         raise HTTPException(

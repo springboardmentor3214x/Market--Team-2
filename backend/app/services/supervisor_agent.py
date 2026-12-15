@@ -15,7 +15,7 @@ from backend.app.schemas.supervisor import (
     SupervisorResearchResponse,
 )
 from backend.app.schemas.technical import TechnicalAnalysisRequest
-from backend.app.services.fundamental_agent import _safe_get, fundamental_agent
+from backend.app.services.fundamental_agent import run_fundamental_from_periods
 from backend.app.services.news_agent import news_agent
 from backend.app.services.risk_agent import (
     SECTOR_RISK_MAP,
@@ -231,11 +231,13 @@ class SupervisorAgentService:
                     "market": ctx.market,
                     "sector": ctx.sector,
                     "industry": ctx.industry,
+                    "currency": ctx.currency,
+                    "data_source": ctx.data_source,
                     "pe_ratio": ctx.pe_ratio,
                     "pb_ratio": ctx.pb_ratio,
                     "market_cap": ctx.market_cap,
-                    "income_data": ctx.income_data,
-                    "balance_data": ctx.balance_data,
+                    "income_periods": ctx.income_periods,
+                    "balance_periods": ctx.balance_periods,
                 },
                 "historical_prices": ctx.historical_prices,
                 "data_sources": ctx.data_sources,
@@ -305,48 +307,20 @@ class SupervisorAgentService:
 
         def _default_fundamental(state: SupervisorState) -> Dict[str, Any]:
             ctx = state.get("shared_context", {})
-            income_data = ctx.get("income_data") or {}
-            balance_data = ctx.get("balance_data") or {}
-            market_cap = ctx.get("market_cap")
-            pb_ratio = ctx.get("pb_ratio")
-
-            revenue = _safe_get(income_data, "Total Revenue", "totalRevenue", "Revenue")
-            net_income = _safe_get(
-                income_data,
-                "Net Income",
-                "netIncome",
-                "Net Income Common Stockholders",
-                "Net Income From Continuing Operation Net Minority Interest",
-            )
-            total_assets = _safe_get(balance_data, "Total Assets", "totalAssets")
-            total_debt = _safe_get(
-                balance_data, "Total Debt", "totalDebt", "Long Term Debt", "longTermDebt"
-            )
-            equity = _safe_get(
-                balance_data,
-                "Total Equity Gross Minority Interest",
-                "Stockholders Equity",
-                "totalStockholderEquity",
-                "Total Stockholder Equity",
-                "stockholdersEquity",
-            )
-            if pb_ratio is None and market_cap and equity and equity > 0:
-                raw_pb = market_cap / equity
-                if 0.1 <= raw_pb <= 108:
-                    pb_ratio = round(raw_pb, 4)
-
-            req = FundamentalAnalysisRequest(
+            res = run_fundamental_from_periods(
+                db=db,
                 ticker=state["ticker"],
                 company_name=state.get("company_name"),
-                revenue=revenue,
-                net_income=net_income,
-                total_assets=total_assets,
-                total_debt=total_debt,
-                shareholders_equity=equity,
+                sector=ctx.get("sector"),
+                currency=ctx.get("currency"),
+                data_source=ctx.get("data_source"),
                 pe_ratio=ctx.get("pe_ratio"),
-                pb_ratio=pb_ratio,
+                pb_ratio=ctx.get("pb_ratio"),
+                market_cap=ctx.get("market_cap"),
+                income_periods=ctx.get("income_periods") or [],
+                balance_periods=ctx.get("balance_periods") or [],
+                has_meta=bool(ctx.get("sector") or ctx.get("market_cap") or ctx.get("pe_ratio")),
             )
-            res = fundamental_agent.analyze(req)
             return {"output": res, "company_name": res.company_name}
 
         def _default_technical(state: SupervisorState) -> Dict[str, Any]:
@@ -375,7 +349,7 @@ class SupervisorAgentService:
             close_prices = [float(p["close"]) for p in prices if p.get("close") is not None]
             vol = tech_data.get("historical_volatility")
             if vol is None and close_prices:
-                vol = calculate_historical_volatility(close_prices)
+                vol = calculate_historical_volatility(close_prices, window=20)
             max_dd = calculate_maximum_drawdown(close_prices) if close_prices else None
 
             financial_risks: List[str] = []
@@ -389,6 +363,14 @@ class SupervisorAgentService:
                 )
             if fund_data.get("roe") is not None and fund_data["roe"] < 8:
                 financial_risks.append(f"Subdued capital efficiency: ROE is {fund_data['roe']}%.")
+            if fund_data.get("revenue_growth_pct") is not None and fund_data["revenue_growth_pct"] < 0:
+                financial_risks.append(
+                    f"Declining top-line performance: revenue contracted by {abs(fund_data['revenue_growth_pct'])}%."
+                )
+            if fund_data.get("earnings_growth_pct") is not None and fund_data["earnings_growth_pct"] < 0:
+                financial_risks.append(
+                    f"Declining earnings performance: net income dropped by {abs(fund_data['earnings_growth_pct'])}%."
+                )
 
             missing_data: List[str] = []
             for ag in ("fundamental", "technical", "news"):
@@ -424,7 +406,7 @@ class SupervisorAgentService:
                     missing_data=missing_data,
                 ),
                 company_name=state.get("company_name") or fund_data.get("company_name"),
-                volatility_period=f"{state['period']} ({len(close_prices)} trading days)" if close_prices else state["period"],
+                volatility_period=f"20-day rolling annualized log-return within {state['period']} ({len(close_prices)} trading days)" if close_prices else state["period"],
                 observations_count=len(close_prices),
             )
             return {"output": res}

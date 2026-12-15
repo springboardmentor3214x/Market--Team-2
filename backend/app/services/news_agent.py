@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 
 import pandas as pd
 import requests
@@ -149,20 +149,43 @@ UNCERTAINTY_PATTERNS: List[str] = [
     r"\breportedly\b",
 ]
 
-OFFICIAL_SOURCE_INDICATORS: Tuple[str, ...] = (
+OFFICIAL_VERIFIED_DOMAINS: Tuple[str, ...] = (
     "sec.gov",
-    "bseindia",
-    "nseindia",
-    "prnewswire",
-    "businesswire",
-    "globenewswire",
-    "accesswire",
+    "bseindia.com",
+    "nseindia.com",
+    "prnewswire.com",
+    "businesswire.com",
+    "globenewswire.com",
+    "accesswire.com",
+)
+
+OFFICIAL_SOURCE_NAMES: Tuple[str, ...] = (
+    "bse india",
+    "nse india",
+    "sec edgar",
     "investor relations",
     "press release",
-    "official announcement",
     "exchange filing",
-    "company filing",
 )
+
+
+def parse_published_datetime(raw_date: Optional[str]) -> Optional[datetime]:
+    """Parses article publication date into UTC datetime; returns None when unparseable."""
+    if not raw_date or not str(raw_date).strip():
+        return None
+    text = str(raw_date).strip()
+    for fmt in ("%Y-%m-%d %H:%M UTC", "%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    try:
+        dt = parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
 
 KNOWN_COMPANY_MAP: Dict[str, Dict[str, object]] = {
     "INFY": {"name": "Infosys Limited", "aliases": ["infosys", "infy"], "yf": "INFY.NS", "domain": "infosys.com", "region": "IN"},
@@ -297,12 +320,26 @@ class NewsAgentService:
         headline: str,
         bare_ticker: str,
     ) -> Tuple[str, bool]:
-        """Distinguishes official company/exchange announcements from third-party news reports."""
-        combined = f"{source} {url or ''} {headline}".lower()
+        """Distinguishes verified official company/exchange domains from third-party news reports (R11)."""
         known = KNOWN_COMPANY_MAP.get(bare_ticker)
-        if known and str(known.get("domain", "")) in combined:
-            return "official_announcement", True
-        if any(ind in combined for ind in OFFICIAL_SOURCE_INDICATORS):
+        company_domain = str(known.get("domain", "")).lower() if known else ""
+
+        if url and url.strip():
+            try:
+                host = (urlparse(url.strip()).hostname or "").lower()
+            except Exception:
+                host = ""
+            if host:
+                if company_domain and (host == company_domain or host.endswith(f".{company_domain}")):
+                    return "official_announcement", True
+                if any(host == d or host.endswith(f".{d}") for d in OFFICIAL_VERIFIED_DOMAINS):
+                    return "official_announcement", True
+                # Verified third-party/non-official domain cannot be elevated by headline keywords
+                return "news_report", False
+
+        # Only when URL is absent, check exact authoritative source names
+        source_lower = source.strip().lower()
+        if any(name in source_lower for name in OFFICIAL_SOURCE_NAMES):
             return "official_announcement", True
         return "news_report", False
 
@@ -895,7 +932,7 @@ class NewsAgentService:
                         ),
                         "source_url": a.url,
                         "title": a.headline,
-                        "published_at": datetime.now(timezone.utc),
+                        "published_at": parse_published_datetime(a.published_at),
                     }
                     for a in enriched_articles
                     if a.url

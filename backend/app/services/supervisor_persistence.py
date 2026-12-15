@@ -1,6 +1,5 @@
 import logging
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -21,6 +20,7 @@ from backend.app.models.research_models import (
     TaskStatus,
 )
 from backend.app.schemas.supervisor import ResearchTaskStatusResponse
+from backend.app.services.news_agent import parse_published_datetime
 
 logger = logging.getLogger(__name__)
 
@@ -40,11 +40,27 @@ class TaskOwnershipError(Exception):
     """Raised when an authenticated user accesses another user's research task."""
 
 
+class TaskConflictError(Exception):
+    """Raised when an existing task_id conflicts with requested ticker/market/period."""
+
+
+class PersistenceError(Exception):
+    """Raised when a required database persistence operation fails."""
+
+
 def _parse_task_uuid(task_id: str) -> uuid.UUID:
     try:
         return uuid.UUID(str(task_id))
     except ValueError as exc:
         raise TaskNotFoundError(f"Invalid task_id format: {task_id}") from exc
+
+
+def _bare_ticker(symbol: str) -> str:
+    clean = symbol.strip().upper()
+    for suffix in (".NS", ".BO", ".BSE", ".NSE"):
+        if clean.endswith(suffix):
+            return clean[: -len(suffix)]
+    return clean.split(".")[0]
 
 
 def ensure_task_for_user(
@@ -54,10 +70,11 @@ def ensure_task_for_user(
     market: str,
     requested_period: str,
     task_id: Optional[str] = None,
+    verify_metadata: bool = True,
 ) -> Optional[str]:
     """
-    Verifies ownership if task_id is supplied, or automatically creates a new
-    ResearchTask owned by the authenticated user.
+    Verifies ownership AND ticker/market/period consistency if task_id is supplied (R09),
+    or automatically creates a new ResearchTask owned by the authenticated user.
     """
     if db is None or user_id is None:
         return task_id
@@ -69,6 +86,19 @@ def ensure_task_for_user(
             raise TaskNotFoundError(f"Research task {task_id} was not found.")
         if str(task.user_id) != str(user_id):
             raise TaskOwnershipError("You do not have permission to access this research task.")
+        if verify_metadata:
+            if _bare_ticker(task.ticker_symbol) != _bare_ticker(ticker_symbol):
+                raise TaskConflictError(
+                    f"Task {task_id} belongs to ticker '{task.ticker_symbol}', not '{ticker_symbol}'."
+                )
+            if market.upper() != "AUTO" and task.market.upper() != "AUTO" and task.market.upper() != market.upper():
+                raise TaskConflictError(
+                    f"Task {task_id} belongs to market '{task.market}', not '{market}'."
+                )
+            if requested_period and task.requested_period != requested_period:
+                raise TaskConflictError(
+                    f"Task {task_id} has period '{task.requested_period}', not '{requested_period}'."
+                )
         return str(task.task_id)
 
     try:
@@ -80,10 +110,10 @@ def ensure_task_for_user(
             requested_period=requested_period,
         )
         return str(task.task_id)
-    except Exception:
+    except Exception as exc:
         db.rollback()
         logger.exception("Failed to create research task for ticker=%s", ticker_symbol)
-        raise
+        raise PersistenceError("Failed to create research task in database.") from exc
 
 
 def mark_task_running(db: Optional[Session], task_id: Optional[str]) -> None:
@@ -92,9 +122,10 @@ def mark_task_running(db: Optional[Session], task_id: Optional[str]) -> None:
     try:
         task_uuid = _parse_task_uuid(task_id)
         update_task_status(db, task_uuid, TaskStatus.RUNNING)
-    except Exception:
+    except Exception as exc:
         db.rollback()
         logger.exception("Failed to mark task %s as RUNNING", task_id)
+        raise PersistenceError(f"Failed to update task {task_id} to RUNNING.") from exc
 
 
 def record_agent_state(
@@ -106,7 +137,7 @@ def record_agent_state(
     output_json: Optional[Dict[str, Any]] = None,
     errors: Optional[List[str]] = None,
 ) -> None:
-    """Persists live agent execution status and attempt metadata during the workflow."""
+    """Persists live agent execution status and attempt metadata during the workflow (R10)."""
     if db is None or not task_id or agent_name not in AGENT_ENUM_MAP:
         return
 
@@ -140,7 +171,7 @@ def record_agent_state(
             output_json=payload,
             error_message=error_text,
         )
-    except Exception:
+    except Exception as exc:
         db.rollback()
         logger.exception(
             "Failed to persist agent state task=%s agent=%s status=%s",
@@ -148,6 +179,7 @@ def record_agent_state(
             agent_name,
             workflow_agent_status,
         )
+        raise PersistenceError(f"Failed to persist {agent_name} agent status.") from exc
 
 
 def record_news_sources(
@@ -155,7 +187,7 @@ def record_news_sources(
     task_id: Optional[str],
     news_output: Dict[str, Any],
 ) -> int:
-    """Persists validated news article sources for task_id without duplicating across retries."""
+    """Persists validated news article sources with actual publication timestamps (R01)."""
     if db is None or not task_id or not news_output:
         return 0
 
@@ -175,7 +207,7 @@ def record_news_sources(
                 "source_type": source_type,
                 "source_url": url,
                 "title": art.get("headline"),
-                "published_at": datetime.now(timezone.utc),
+                "published_at": parse_published_datetime(art.get("published_at")),
             }
         )
 
@@ -185,10 +217,10 @@ def record_news_sources(
     try:
         task_uuid = _parse_task_uuid(task_id)
         return bulk_save_source_documents(db, task_uuid, source_records)
-    except Exception:
+    except Exception as exc:
         db.rollback()
         logger.exception("Failed to persist source documents for task=%s", task_id)
-        return 0
+        raise PersistenceError("Failed to persist news source documents.") from exc
 
 
 def finalize_task(
@@ -197,7 +229,7 @@ def finalize_task(
     workflow_status: str,
     error_message: Optional[str] = None,
 ) -> None:
-    """Marks task terminal status so workflows never remain stuck in RUNNING."""
+    """Marks task terminal status so workflows never remain stuck in RUNNING (R10)."""
     if db is None or not task_id:
         return
 
@@ -211,9 +243,10 @@ def finalize_task(
     try:
         task_uuid = _parse_task_uuid(task_id)
         update_task_status(db, task_uuid, target_status, error_message=error_message)
-    except Exception:
+    except Exception as exc:
         db.rollback()
         logger.exception("Failed to finalize task=%s status=%s", task_id, workflow_status)
+        raise PersistenceError(f"Failed to finalize task {task_id}.") from exc
 
 
 def get_task_status_for_user(

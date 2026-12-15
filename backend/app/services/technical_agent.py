@@ -36,7 +36,12 @@ class TechnicalAgentService:
             )
 
         try:
-            indicator_series = calculate_indicators(historical_data)
+            indicator_series = calculate_indicators(
+                historical_data,
+                sma_period=request.sma_period,
+                ema_period=request.ema_period,
+                rsi_period=request.rsi_period,
+            )
         except ValueError as exc:
             return TechnicalAnalysisResponse(
                 ticker=request.ticker,
@@ -46,7 +51,7 @@ class TechnicalAgentService:
                 data_limitations=["Historical OHLCV dataset failed technical validation."],
             )
 
-        min_required = max(request.sma_period, request.rsi_period, 26)
+        min_required = max(request.sma_period, request.ema_period, request.rsi_period, 26)
         if len(indicator_series) < min_required:
             return TechnicalAnalysisResponse(
                 ticker=request.ticker,
@@ -54,7 +59,7 @@ class TechnicalAgentService:
                 methodology=TECHNICAL_METHODOLOGY_DOC,
                 series=indicator_series,
                 warnings=[
-                    f"Only {len(indicator_series)} trading day(s) available; at least {min_required} required for full SMA/MACD/RSI analysis."
+                    f"Only {len(indicator_series)} trading day(s) available; at least {min_required} required for requested SMA({request.sma_period})/EMA({request.ema_period})/RSI({request.rsi_period})/MACD."
                 ],
                 data_limitations=["Insufficient historical observations for reliable indicator signals."],
             )
@@ -76,8 +81,9 @@ class TechnicalAgentService:
         else:
             signal = "neutral"
 
-        sma_key = f"SMA_{request.sma_period}" if f"SMA_{request.sma_period}" in latest else "SMA_20"
-        ema_key = f"EMA_{request.ema_period}" if f"EMA_{request.ema_period}" in latest else "EMA_12"
+        sma_key = f"SMA_{request.sma_period}"
+        ema_key = f"EMA_{request.ema_period}"
+        rsi_key = f"RSI_{request.rsi_period}"
 
         explanation_parts = list(summary.get("conditions") or [])
         if summary.get("trend_description"):
@@ -92,7 +98,7 @@ class TechnicalAgentService:
             sma_5=round(float(latest["SMA_5"]), 4) if latest.get("SMA_5") is not None else None,
             sma_50=round(float(latest["SMA_50"]), 4) if latest.get("SMA_50") is not None else None,
             ema=round(float(latest[ema_key]), 4) if latest.get(ema_key) is not None else None,
-            rsi=round(float(latest["RSI_14"]), 4) if latest.get("RSI_14") is not None else None,
+            rsi=round(float(latest[rsi_key]), 4) if latest.get(rsi_key) is not None else None,
             macd=round(float(latest["MACD"]), 4) if latest.get("MACD") is not None else None,
             macd_signal=round(float(latest["MACD_Signal"]), 4) if latest.get("MACD_Signal") is not None else None,
             macd_histogram=round(float(latest["MACD_Histogram"]), 4) if latest.get("MACD_Histogram") is not None else None,

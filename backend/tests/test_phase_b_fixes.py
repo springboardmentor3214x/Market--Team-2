@@ -197,6 +197,54 @@ class TestPhaseBFixes(unittest.TestCase):
         self.assertIsNotNone(res.risk_basis)
         self.assertTrue(any("Infosys Limited" in s for s in res.alternative_scenarios))
 
+    def test_r05_r06_custom_technical_periods_and_log_return_volatility(self):
+        start = dt.date(2026, 1, 1)
+        rows = [
+            {
+                "date": (start + dt.timedelta(days=i)).isoformat(),
+                "open": 100.0 + i,
+                "high": 102.0 + i,
+                "low": 99.0 + i,
+                "close": 101.0 + i,
+                "volume": 10000,
+            }
+            for i in range(40)
+        ]
+        custom_res = technical_agent.analyze(
+            TechnicalAnalysisRequest(ticker="INFY", period="6mo", sma_period=10, ema_period=9, rsi_period=7),
+            rows,
+        )
+        canonical_custom = calculate_indicators(rows, sma_period=10, ema_period=9, rsi_period=7)[-1]
+        self.assertEqual(custom_res.sma, round(float(canonical_custom["SMA_10"]), 4))
+        self.assertEqual(custom_res.ema, round(float(canonical_custom["EMA_9"]), 4))
+        self.assertEqual(custom_res.rsi, round(float(canonical_custom["RSI_7"]), 4))
+
+        # R06: RiskAgent volatility with window=20 matches TechnicalAgent 20-day log-return volatility
+        from backend.app.services.risk_agent import calculate_historical_volatility
+        risk_vol_20 = calculate_historical_volatility([r["close"] for r in rows], window=20)
+        self.assertAlmostEqual(risk_vol_20, custom_res.historical_volatility, delta=0.5)
+
+    def test_r11_official_news_domain_verification(self):
+        # Untrusted blog with 'Official Announcement' in headline/source must NOT be marked official
+        stype_blog, is_off_blog = news_agent.classify_source_type(
+            source="Random Press Release Blog",
+            url="https://random-blog.example.com/official-announcement",
+            headline="Official Announcement: Infosys Press Release",
+            bare_ticker="INFY",
+        )
+        self.assertEqual(stype_blog, "news_report")
+        self.assertFalse(is_off_blog)
+
+        # Verified official domain IS marked official
+        stype_off, is_off_true = news_agent.classify_source_type(
+            source="Infosys Newsroom",
+            url="https://www.infosys.com/newsroom/press-releases/2026/deal.html",
+            headline="Infosys signs deal",
+            bare_ticker="INFY",
+        )
+        self.assertEqual(stype_off, "official_announcement")
+        self.assertTrue(is_off_true)
+
 
 if __name__ == "__main__":
     unittest.main()

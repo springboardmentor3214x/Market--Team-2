@@ -94,3 +94,10 @@ class ResearchTaskStatusResponse(BaseModel):
     created_at: Optional[str] = None
     completed_at: Optional[str] = None
     agents: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class AsyncResearchAcceptedResponse(BaseModel):
+    task_id: str
+    status: str = "PENDING"
+    status_url: str
+    message: str = "Research task accepted and queued for background execution."
