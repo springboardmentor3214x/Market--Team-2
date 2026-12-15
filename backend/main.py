@@ -35,6 +35,9 @@ from backend.app.routers.analysis import router as analysis_router
 # Module 4 router
 from backend.app.routers.technical_analysis import router as technical_analysis_router
 
+# Module 7 router
+from backend.app.routers.supervisor import router as supervisor_router
+
 
 # Create database tables if they do not exist
 Base.metadata.create_all(bind=engine)
@@ -72,6 +75,7 @@ app.include_router(research_router)
 app.include_router(stocks_router)
 app.include_router(analysis_router)
 app.include_router(technical_analysis_router)
+app.include_router(supervisor_router)
 
 
 # --------------------------------------------------
@@ -85,6 +89,7 @@ app.include_router(research_router, prefix="/api/v1")
 app.include_router(stocks_router, prefix="/api/v1")
 app.include_router(analysis_router, prefix="/api/v1")
 app.include_router(technical_analysis_router, prefix="/api/v1")
+app.include_router(supervisor_router, prefix="/api/v1")
 
 
 # --------------------------------------------------
@@ -109,6 +114,7 @@ def root():
             "Module 3: Fundamental & Risk Analysis Agents",
             "Module 4: Technical Analysis Agent",
             "Module 5: News and Sentiment Analysis Agent",
+            "Module 7: Supervisor Agent & LangGraph Orchestration",
         ],
         "docs_url": "/docs"
     }

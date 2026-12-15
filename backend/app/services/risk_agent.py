@@ -313,7 +313,7 @@ def run_risk_from_db(db, ticker: str, period: str = "1y") -> RiskAnalysisRespons
                 TechnicalAnalysisRequest(ticker=clean_ticker, period=period),
                 historical_records,
             )
-            tech_trend = tech_res.trend
+            tech_trend = getattr(tech_res, "signal", None) or getattr(tech_res, "trend", "unknown")
     except Exception:
         pass
 

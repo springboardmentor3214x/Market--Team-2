@@ -1,0 +1,65 @@
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field, ConfigDict
+
+
+AgentNameLiteral = Literal["fundamental", "technical", "news", "risk"]
+AgentTaskStatus = Literal[
+    "pending", "running", "completed", "failed", "retrying", "skipped"
+]
+
+
+class SupervisorResearchRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    ticker: str = Field(..., min_length=1, max_length=20)
+    company_name: Optional[str] = None
+    period: Literal["1mo", "3mo", "6mo", "1y", "2y"] = "6mo"
+    agents: List[AgentNameLiteral] = Field(
+        default_factory=lambda: ["fundamental", "technical", "news", "risk"]
+    )
+    max_retries: int = Field(default=1, ge=0, le=3)
+    task_id: Optional[str] = Field(
+        default=None,
+        description="Optional research_tasks UUID for DB status persistence",
+    )
+
+
+class AgentExecutionState(BaseModel):
+    agent: str
+    status: AgentTaskStatus = "pending"
+    attempts: int = Field(default=0, ge=0)
+    validation_status: Optional[str] = None
+    errors: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    data_limitations: List[str] = Field(default_factory=list)
+
+
+class SupervisorResearchResponse(BaseModel):
+    ticker: str
+    company_name: Optional[str] = None
+    period: str
+
+    workflow_status: Literal["completed", "partial", "failed"]
+    requested_agents: List[str] = Field(default_factory=list)
+    execution_trace: List[str] = Field(default_factory=list)
+
+    agent_statuses: Dict[str, AgentExecutionState] = Field(default_factory=dict)
+
+    fundamental: Optional[Dict[str, Any]] = None
+    technical: Optional[Dict[str, Any]] = None
+    news: Optional[Dict[str, Any]] = None
+    risk: Optional[Dict[str, Any]] = None
+
+    conflicting_findings: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    data_limitations: List[str] = Field(default_factory=list)
+
+    ready_for_report: bool = Field(
+        default=False,
+        description="True when validated agent outputs are ready for Module 8 report generation",
+    )
+    report_handoff_payload: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Structured validated bundle passed to Module 8 report generation",
+    )
+    task_id: Optional[str] = None

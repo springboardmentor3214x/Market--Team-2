@@ -20,3 +20,4 @@ numpy
 yfinance
 requests
 vaderSentiment
+langgraph
