@@ -211,15 +211,21 @@ def run_risk_from_db(db, ticker: str, period: str = "1y") -> RiskAnalysisRespons
     """
     from backend.app.models.market_data import HistoricalPrice, StockMetadata
     from backend.app.schemas.news import NewsAnalysisRequest
-    from backend.app.services.fundamental_agent import _normalize_yf_symbol, run_fundamental_from_db
+    from backend.app.services.fundamental_agent import run_fundamental_from_db
     from backend.app.services.news_agent import news_agent
-    from backend.app.services.supervisor_market_context import filter_prices_by_period
+    from backend.app.services.supervisor_market_context import (
+        filter_prices_by_period,
+        resolve_ticker_and_market,
+    )
     from backend.app.services.technical_agent import technical_agent
     from backend.app.schemas.technical import TechnicalAnalysisRequest
 
     clean_ticker = ticker.upper().strip()
-    yf_symbol = _normalize_yf_symbol(clean_ticker)
-    candidate_tickers = list(dict.fromkeys([clean_ticker, yf_symbol, clean_ticker.split(".")[0]]))
+    _, yf_symbol, resolved_market = resolve_ticker_and_market(clean_ticker)
+    if resolved_market in {"NSE", "BSE"}:
+        candidate_tickers = [yf_symbol]
+    else:
+        candidate_tickers = list(dict.fromkeys([clean_ticker, yf_symbol, clean_ticker.split(".")[0]]))
 
     company_name = clean_ticker
     sector = None
@@ -260,7 +266,7 @@ def run_risk_from_db(db, ticker: str, period: str = "1y") -> RiskAnalysisRespons
 
             t_obj = yf.Ticker(yf_symbol)
             hist_df = t_obj.history(period=period)
-            if hist_df.empty and yf_symbol != clean_ticker:
+            if hist_df.empty and resolved_market not in {"NSE", "BSE"} and yf_symbol != clean_ticker:
                 t_obj = yf.Ticker(clean_ticker)
                 hist_df = t_obj.history(period=period)
 

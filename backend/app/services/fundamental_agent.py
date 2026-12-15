@@ -470,11 +470,15 @@ def run_fundamental_from_db(
     peer comparison, staleness detection, and optional live yfinance fallback).
     """
     from backend.app.models.market_data import StockMetadata
+    from backend.app.services.supervisor_market_context import resolve_ticker_and_market
     from models import FinancialStatement
 
+    _, yf_symbol, resolved_market = resolve_ticker_and_market(ticker)
     ticker = ticker.upper().strip()
-    yf_symbol = _normalize_yf_symbol(ticker)
-    candidate_tickers = list(dict.fromkeys([ticker, yf_symbol, ticker.split(".")[0]]))
+    if resolved_market in {"NSE", "BSE"}:
+        candidate_tickers = [yf_symbol]
+    else:
+        candidate_tickers = list(dict.fromkeys([ticker, yf_symbol, ticker.split(".")[0]]))
 
     meta = None
     if db is not None:
@@ -523,7 +527,7 @@ def run_fundamental_from_db(
             import yfinance as yf
             t_obj = yf.Ticker(yf_symbol)
             info = t_obj.info or {}
-            if not info and yf_symbol != ticker:
+            if not info and resolved_market not in {"NSE", "BSE"} and yf_symbol != ticker:
                 t_obj = yf.Ticker(ticker)
                 info = t_obj.info or {}
             company_name = company_name or info.get("longName") or info.get("shortName")

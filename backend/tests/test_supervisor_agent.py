@@ -131,15 +131,23 @@ class TestSupervisorAgentModule7(unittest.TestCase):
         bare_us, yf_us, mkt_us = resolve_ticker_and_market("AAPL", "NASDAQ")
         self.assertEqual((bare_us, yf_us, mkt_us), ("AAPL", "AAPL", "NASDAQ"))
 
+        # F01: Contradictory suffix + market rejected
+        with self.assertRaises(ValueError):
+            resolve_ticker_and_market("INFY.NS", "BSE")
+        with self.assertRaises(ValueError):
+            resolve_ticker_and_market("INFY.BO", "NSE")
+
         today = dt.datetime.now(dt.timezone.utc).date()
         start = today - dt.timedelta(days=119)
         records = [
             {"date": (start + dt.timedelta(days=i)).isoformat(), "close": 100.0 + i}
             for i in range(120)
         ]
+        # F02: Future-dated prices must be excluded
+        records.append({"date": (today + dt.timedelta(days=10)).isoformat(), "close": 999.0})
         filtered_1mo = filter_prices_by_period(records, "1mo")
         self.assertEqual(len(filtered_1mo), 31)
-        self.assertLess(len(filtered_1mo), len(records))
+        self.assertTrue(all(r["close"] != 999.0 for r in filtered_1mo))
 
         # R08: stale records > 6mo old relative to today are filtered out even if newest in cache is old
         stale_records = [{"date": "2024-01-10", "close": 100.0}]
@@ -154,6 +162,7 @@ class TestSupervisorAgentModule7(unittest.TestCase):
             )
             self.assertEqual(res.ticker, ticker)
             self.assertEqual(res.workflow_status, "completed")
+            self.assertEqual(res.report_completeness, "complete_full")
             self.assertTrue(res.ready_for_report)
             for ag in ("fundamental", "technical", "news", "risk"):
                 self.assertEqual(res.agent_statuses[ag].status, "completed")
@@ -234,6 +243,9 @@ class TestSupervisorAgentModule7(unittest.TestCase):
         self.assertEqual(res.agent_statuses["news"].status, "completed")
         self.assertEqual(res.agent_statuses["technical"].status, "skipped")
         self.assertEqual(res.agent_statuses["risk"].status, "skipped")
+        # F08: Selective run must be distinguished from full 4-agent report
+        self.assertEqual(res.report_completeness, "complete_selective")
+        self.assertTrue(any("Selective research run" in lim for lim in res.data_limitations))
 
     def test_auth_and_db_persistence_and_ownership_integration(self):
         # Set up isolated in-memory SQLite database
@@ -342,6 +354,49 @@ class TestSupervisorAgentModule7(unittest.TestCase):
             )
             self.assertEqual(async_resp.status, "PENDING")
             self.assertTrue(async_resp.status_url.endswith(async_resp.task_id))
+
+            # F05: Reject concurrent duplicate execution of PENDING/RUNNING task
+            with self.assertRaises(TaskConflictError):
+                ensure_task_for_user(
+                    db,
+                    user_a.user_id,
+                    ticker_symbol="INFY",
+                    market="NSE",
+                    requested_period="6mo",
+                    task_id=async_resp.task_id,
+                    allow_pending_handoff=False,
+                )
+
+            # F06: Background orchestration exception finalizes task as FAILED (never left PENDING/RUNNING)
+            from backend.app.routers.supervisor import _run_background_orchestration
+            with patch("backend.app.routers.supervisor.SessionLocal", return_value=SessionTesting()), \
+                 patch.object(supervisor_agent, "orchestrate", side_effect=RuntimeError("Worker crash")):
+                _run_background_orchestration(
+                    SupervisorResearchRequest(ticker="INFY", market="NSE", period="6mo").model_dump(),
+                    user_a.user_id,
+                    async_resp.task_id,
+                )
+            failed_task = get_research_task(db, __import__("uuid").UUID(async_resp.task_id))
+            self.assertEqual(failed_task.status.value, "FAILED")
+
+            # F04: Stale context warning propagates into Supervisor response
+            stale_ctx = SharedMarketContext(
+                requested_ticker="INFY",
+                bare_ticker="INFY",
+                yf_symbol="INFY.NS",
+                market="NSE",
+                period="6mo",
+                company_name="Infosys Limited",
+                is_stale_data=True,
+                staleness_warning="Cached historical prices for INFY.NS are stale; live market refresh failed.",
+            )
+            stale_res = self.service.orchestrate(
+                SupervisorResearchRequest(ticker="INFY"),
+                agent_runners=_build_mock_runners("Infosys Limited"),
+                shared_context_override=stale_ctx,
+            )
+            self.assertTrue(any("stale" in w.lower() for w in stale_res.warnings))
+            self.assertTrue(any("stale" in l.lower() for l in stale_res.data_limitations))
 
             # R07: Exchange suffix mismatch rejected
             bad_exch = validate_agent_output(

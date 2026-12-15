@@ -37,20 +37,27 @@ class SharedMarketContext:
     balance_periods: List[Tuple[str, Dict[str, Any]]] = field(default_factory=list)
     historical_prices: List[Dict[str, Any]] = field(default_factory=list)
     data_sources: List[str] = field(default_factory=list)
+    is_stale_data: bool = False
+    staleness_warning: Optional[str] = None
     retrieved_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 def resolve_ticker_and_market(ticker: str, market: str = "AUTO") -> Tuple[str, str, str]:
     """
     Standardizes ticker and exchange/market identification across NSE, BSE, and US markets.
+    Rejects contradictory suffix + market combinations (F01).
     Returns (bare_ticker, yf_symbol, resolved_market).
     """
     clean = ticker.strip().upper()
     req_market = (market or "AUTO").strip().upper()
 
     if clean.endswith(".NS"):
+        if req_market not in {"AUTO", "NSE"}:
+            raise ValueError(f"Ticker suffix '.NS' conflicts with selected market '{req_market}'.")
         return clean[:-3], clean, "NSE"
     if clean.endswith((".BO", ".BSE")):
+        if req_market not in {"AUTO", "BSE"}:
+            raise ValueError(f"Ticker suffix conflicts with selected market '{req_market}'.")
         bare = clean.split(".")[0]
         return bare, f"{bare}.BO", "BSE"
 
@@ -72,8 +79,8 @@ def filter_prices_by_period(
     reference_date: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Filters OHLCV records to the requested lookback window relative to today's UTC date
-    (R08), rejecting outdated cached data outside the window, and sorts oldest -> newest.
+    Filters OHLCV records to [cutoff_date, ref_date] relative to today's UTC date,
+    rejecting stale and future-dated records (F02, R08), and sorts oldest -> newest.
     """
     if not records:
         return []
@@ -87,7 +94,7 @@ def filter_prices_by_period(
         raw_date = str(rec.get("date") or "")[:10]
         try:
             dt = datetime.strptime(raw_date, "%Y-%m-%d")
-            if dt.date() >= cutoff_date:
+            if cutoff_date <= dt.date() <= ref_date:
                 parsed_dates.append((dt, rec))
         except ValueError:
             continue
@@ -117,10 +124,14 @@ def fetch_shared_market_context(
 ) -> SharedMarketContext:
     """
     Loads company metadata, multi-period financial statements, and fresh period-filtered
-    OHLCV prices ONCE into shared state so downstream agents do not repeat external API calls.
+    OHLCV prices ONCE into shared state without cross-exchange mixing (F03, F04).
     """
     bare_ticker, yf_symbol, resolved_market = resolve_ticker_and_market(ticker, market)
-    candidate_tickers = list(dict.fromkeys([ticker.strip().upper(), yf_symbol, bare_ticker]))
+    # Prevent cross-exchange mixing: for NSE/BSE use exact exchange-qualified symbol (F03)
+    if resolved_market in {"NSE", "BSE"}:
+        candidate_tickers = [yf_symbol]
+    else:
+        candidate_tickers = list(dict.fromkeys([ticker.strip().upper(), yf_symbol, bare_ticker]))
 
     resolved_name = company_name
     sector: Optional[str] = None
@@ -203,17 +214,21 @@ def fetch_shared_market_context(
         except Exception:
             logger.exception("Error loading shared market context from DB for %s", ticker)
 
-    # Check price freshness against today's date (R08): refresh if missing or latest date > 7 days old
-    prices_stale = True
+    # Check price freshness against today's date (R08 / F04)
+    prices_stale = False
+    newest_date_str: Optional[str] = None
     if historical_prices:
+        newest_date_str = str(historical_prices[-1]["date"])[:10]
         try:
-            newest_dt = datetime.strptime(str(historical_prices[-1]["date"])[:10], "%Y-%m-%d")
-            prices_stale = (datetime.now(timezone.utc).replace(tzinfo=None) - newest_dt).days > 7
+            newest_dt = datetime.strptime(newest_date_str, "%Y-%m-%d").date()
+            prices_stale = (datetime.now(timezone.utc).date() - newest_dt).days > 7
         except ValueError:
             prices_stale = True
 
     need_live_prices = len(historical_prices) < 20 or prices_stale
     need_live_info = not resolved_name or not sector or not income_periods or not balance_periods
+    live_refresh_failed = False
+
     if need_live_prices or need_live_info:
         try:
             import yfinance as yf
@@ -221,7 +236,8 @@ def fetch_shared_market_context(
             t_obj = yf.Ticker(yf_symbol)
             if need_live_prices:
                 hist_df = t_obj.history(period=period, timeout=10)
-                if hist_df.empty and yf_symbol != bare_ticker:
+                # Do NOT fall back from NSE/BSE to US bare ticker to avoid cross-exchange mixing (F03)
+                if hist_df.empty and resolved_market not in {"NSE", "BSE"} and yf_symbol != bare_ticker:
                     t_obj = yf.Ticker(bare_ticker)
                     hist_df = t_obj.history(period=period, timeout=10)
                 if not hist_df.empty:
@@ -238,6 +254,9 @@ def fetch_shared_market_context(
                     ]
                     historical_prices = filter_prices_by_period(live_prices, period)
                     sources.append("yfinance:OHLCV")
+                    prices_stale = False
+                elif prices_stale:
+                    live_refresh_failed = True
 
             if need_live_info:
                 info = t_obj.info or {}
@@ -259,7 +278,16 @@ def fetch_shared_market_context(
                     primary_source = primary_source or "Yahoo Finance"
                     sources.append("yfinance:Fundamentals")
         except Exception as exc:
+            if prices_stale:
+                live_refresh_failed = True
             logger.warning("Shared live yfinance lookup failed for %s: %s", yf_symbol, exc)
+
+    staleness_warning: Optional[str] = None
+    if prices_stale and live_refresh_failed and historical_prices:
+        staleness_warning = (
+            f"Cached historical prices for {yf_symbol} are stale (latest date: {newest_date_str}); "
+            "live market refresh failed."
+        )
 
     return SharedMarketContext(
         requested_ticker=ticker.strip().upper(),
@@ -279,4 +307,6 @@ def fetch_shared_market_context(
         balance_periods=balance_periods,
         historical_prices=historical_prices,
         data_sources=list(dict.fromkeys(sources)),
+        is_stale_data=bool(staleness_warning),
+        staleness_warning=staleness_warning,
     )

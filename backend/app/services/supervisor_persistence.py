@@ -71,10 +71,11 @@ def ensure_task_for_user(
     requested_period: str,
     task_id: Optional[str] = None,
     verify_metadata: bool = True,
+    allow_pending_handoff: bool = False,
 ) -> Optional[str]:
     """
-    Verifies ownership AND ticker/market/period consistency if task_id is supplied (R09),
-    or automatically creates a new ResearchTask owned by the authenticated user.
+    Verifies ownership, ticker/market/period consistency (R09), and concurrency
+    status (F05) if task_id is supplied, or creates a new ResearchTask owned by user.
     """
     if db is None or user_id is None:
         return task_id
@@ -86,6 +87,12 @@ def ensure_task_for_user(
             raise TaskNotFoundError(f"Research task {task_id} was not found.")
         if str(task.user_id) != str(user_id):
             raise TaskOwnershipError("You do not have permission to access this research task.")
+        if task.status == TaskStatus.RUNNING or (
+            task.status == TaskStatus.PENDING and not allow_pending_handoff
+        ):
+            raise TaskConflictError(
+                f"Research task {task_id} is currently {task.status.value} and cannot be run concurrently."
+            )
         if verify_metadata:
             if _bare_ticker(task.ticker_symbol) != _bare_ticker(ticker_symbol):
                 raise TaskConflictError(

@@ -23,6 +23,7 @@ from backend.app.services.supervisor_persistence import (
     TaskNotFoundError,
     TaskOwnershipError,
     ensure_task_for_user,
+    finalize_task,
     get_task_status_for_user,
 )
 
@@ -39,14 +40,28 @@ def _run_background_orchestration(
     user_id: uuid.UUID,
     task_id: str,
 ) -> None:
-    """Runs LangGraph Supervisor in a background task with its own isolated DB session."""
+    """Runs LangGraph Supervisor in a background task with guaranteed terminal status (F05, F06)."""
     db = SessionLocal()
     try:
         req = SupervisorResearchRequest(**request_data)
         req.task_id = task_id
-        supervisor_agent.orchestrate(req, db=db, user_id=user_id)
-    except Exception:
+        supervisor_agent.orchestrate(
+            req,
+            db=db,
+            user_id=user_id,
+            allow_pending_handoff=True,
+        )
+    except Exception as exc:
         logger.exception("Background Supervisor run failed for task_id=%s", task_id)
+        try:
+            finalize_task(
+                db,
+                task_id,
+                "failed",
+                error_message=str(exc) or exc.__class__.__name__,
+            )
+        except Exception:
+            logger.exception("Failed to mark failed status for background task_id=%s", task_id)
     finally:
         db.close()
 
@@ -73,8 +88,8 @@ def start_supervised_research_async(
     db: Session = Depends(get_db),
 ):
     """Creates a ResearchTask immediately and executes the LangGraph workflow in the background (R12)."""
-    _, _, resolved_market = resolve_ticker_and_market(payload.ticker, payload.market)
     try:
+        _, _, resolved_market = resolve_ticker_and_market(payload.ticker, payload.market)
         task_id = ensure_task_for_user(
             db=db,
             user_id=current_user.user_id,
@@ -83,6 +98,8 @@ def start_supervised_research_async(
             requested_period=payload.period,
             task_id=payload.task_id,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except TaskNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     except TaskOwnershipError as exc:

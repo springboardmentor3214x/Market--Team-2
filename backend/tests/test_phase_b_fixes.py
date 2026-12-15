@@ -218,6 +218,10 @@ class TestPhaseBFixes(unittest.TestCase):
         self.assertEqual(custom_res.sma, round(float(canonical_custom["SMA_10"]), 4))
         self.assertEqual(custom_res.ema, round(float(canonical_custom["EMA_9"]), 4))
         self.assertEqual(custom_res.rsi, round(float(canonical_custom["RSI_7"]), 4))
+        # F07: Custom indicator periods reflected in explanation text
+        self.assertIn("SMA(10)", custom_res.explanation)
+        self.assertIn("EMA(9)", custom_res.explanation)
+        self.assertIn("RSI(7)", custom_res.explanation)
 
         # R06: RiskAgent volatility with window=20 matches TechnicalAgent 20-day log-return volatility
         from backend.app.services.risk_agent import calculate_historical_volatility

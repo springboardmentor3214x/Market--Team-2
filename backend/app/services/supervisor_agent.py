@@ -83,6 +83,7 @@ class SupervisorState(TypedDict, total=False):
     execution_trace: List[str]
 
     workflow_status: str
+    report_completeness: str
     ready_for_report: bool
     report_handoff_payload: Dict[str, Any]
 
@@ -210,6 +211,8 @@ class SupervisorAgentService:
                 f"supervisor_plan: ticker={ctx.requested_ticker}, market={ctx.market}, "
                 f"period={ctx.period}, queue={requested}, next={first_agent}"
             )
+            plan_warnings = [ctx.staleness_warning] if ctx.staleness_warning else []
+            plan_limitations = [ctx.staleness_warning] if ctx.staleness_warning else []
 
             return {
                 "ticker": ctx.requested_ticker,
@@ -243,8 +246,8 @@ class SupervisorAgentService:
                 "data_sources": ctx.data_sources,
                 "retrieved_at": ctx.retrieved_at,
                 "conflicting_findings": [],
-                "warnings": [],
-                "data_limitations": [],
+                "warnings": plan_warnings,
+                "data_limitations": plan_limitations,
                 "next_agent": first_agent,
                 "current_agent": None,
                 "execution_trace": trace,
@@ -563,15 +566,25 @@ class SupervisorAgentService:
                 conflicts.extend(risk_data["agent_conflicts"])
             conflicts = list(dict.fromkeys(conflicts))
 
-            completed_count = sum(
-                1 for a in requested if statuses.get(a, {}).get("status") == "completed"
-            )
+            agents_completed = [
+                a for a in requested if statuses.get(a, {}).get("status") == "completed"
+            ]
+            agents_failed = [
+                a for a in requested if statuses.get(a, {}).get("status") == "failed"
+            ]
+            agents_skipped = [
+                a for a in ORDERED_AGENTS if statuses.get(a, {}).get("status") == "skipped"
+            ]
+            completed_count = len(agents_completed)
             if requested and completed_count == len(requested):
                 wf_status = "completed"
+                report_completeness = "complete_full" if len(agents_completed) == len(ORDERED_AGENTS) else "complete_selective"
             elif completed_count > 0:
                 wf_status = "partial"
+                report_completeness = "partial"
             else:
                 wf_status = "failed"
+                report_completeness = "unavailable"
 
             company_name = (
                 state.get("company_name")
@@ -583,6 +596,10 @@ class SupervisorAgentService:
 
             warnings = list(dict.fromkeys(state.get("warnings", [])))
             limitations = list(dict.fromkeys(state.get("data_limitations", [])))
+            if agents_skipped:
+                limitations.append(
+                    f"Selective research run: skipped agent(s) {', '.join(agents_skipped)}; not a full four-agent report."
+                )
             if conflicts:
                 warnings.append(
                     f"Supervisor identified {len(conflicts)} cross-agent conflict(s) to preserve in the final report."
@@ -594,16 +611,10 @@ class SupervisorAgentService:
                 "market": state.get("market", "AUTO"),
                 "period": state["period"],
                 "workflow_status": wf_status,
-                "report_completeness": "complete" if wf_status == "completed" else ("partial" if wf_status == "partial" else "unavailable"),
-                "agents_completed": [
-                    a for a in requested if statuses.get(a, {}).get("status") == "completed"
-                ],
-                "agents_failed": [
-                    a for a in requested if statuses.get(a, {}).get("status") == "failed"
-                ],
-                "agents_skipped": [
-                    a for a in ORDERED_AGENTS if statuses.get(a, {}).get("status") == "skipped"
-                ],
+                "report_completeness": report_completeness,
+                "agents_completed": agents_completed,
+                "agents_failed": agents_failed,
+                "agents_skipped": agents_skipped,
                 "fundamental": fund_data,
                 "technical": tech_data,
                 "news": news_data,
@@ -620,7 +631,7 @@ class SupervisorAgentService:
                 warnings.extend(handoff_check.errors)
 
             trace.append(
-                f"supervisor_finalize: status={wf_status}, ready_for_report={ready}, conflicts={len(conflicts)}"
+                f"supervisor_finalize: status={wf_status}, completeness={report_completeness}, ready_for_report={ready}, conflicts={len(conflicts)}"
             )
 
             return {
@@ -629,6 +640,7 @@ class SupervisorAgentService:
                 "warnings": warnings,
                 "data_limitations": limitations,
                 "workflow_status": wf_status,
+                "report_completeness": report_completeness,
                 "ready_for_report": ready,
                 "report_handoff_payload": handoff,
                 "execution_trace": trace,
@@ -674,6 +686,7 @@ class SupervisorAgentService:
         user_id: Optional[uuid.UUID] = None,
         agent_runners: Optional[Dict[str, Callable[[SupervisorState], Any]]] = None,
         shared_context_override: Optional[SharedMarketContext] = None,
+        allow_pending_handoff: bool = False,
     ) -> SupervisorResearchResponse:
         """Executes the compiled LangGraph Supervisor workflow with task lifecycle tracking."""
         _, _, resolved_market = resolve_ticker_and_market(request.ticker, request.market)
@@ -685,6 +698,7 @@ class SupervisorAgentService:
             market=resolved_market,
             requested_period=request.period,
             task_id=request.task_id,
+            allow_pending_handoff=allow_pending_handoff,
         )
         mark_task_running(db, task_id)
 
@@ -734,6 +748,7 @@ class SupervisorAgentService:
             market=final_state.get("market", resolved_market),
             period=final_state["period"],
             workflow_status=final_state["workflow_status"],  # type: ignore[arg-type]
+            report_completeness=final_state.get("report_completeness", "unavailable"),  # type: ignore[arg-type]
             requested_agents=final_state.get("requested_agents", []),
             execution_trace=final_state.get("execution_trace", []),
             agent_statuses=statuses,

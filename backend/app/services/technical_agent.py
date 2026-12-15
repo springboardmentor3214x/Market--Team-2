@@ -85,7 +85,32 @@ class TechnicalAgentService:
         ema_key = f"EMA_{request.ema_period}"
         rsi_key = f"RSI_{request.rsi_period}"
 
-        explanation_parts = list(summary.get("conditions") or [])
+        close_val = latest.get("close")
+        sma_val = latest.get(sma_key)
+        ema_val = latest.get(ema_key)
+        rsi_val = latest.get(rsi_key)
+        macd_val = latest.get("MACD")
+        macd_sig_val = latest.get("MACD_Signal")
+
+        # Build period-accurate technical condition explanations reflecting custom periods (F07)
+        explanation_parts: List[str] = []
+        if close_val is not None and sma_val is not None:
+            rel = "above" if close_val > sma_val else "below"
+            explanation_parts.append(
+                f"Closing price ({round(float(close_val), 2)}) is {rel} SMA({request.sma_period}) ({round(float(sma_val), 2)})."
+            )
+        if close_val is not None and ema_val is not None:
+            rel = "above" if close_val > ema_val else "below"
+            explanation_parts.append(
+                f"Closing price is {rel} EMA({request.ema_period}) ({round(float(ema_val), 2)})."
+            )
+        if rsi_val is not None:
+            rsi_num = round(float(rsi_val), 2)
+            zone = "overbought (>70)" if rsi_num > 70 else ("oversold (<30)" if rsi_num < 30 else "neutral (30-70)")
+            explanation_parts.append(f"RSI({request.rsi_period}) is {rsi_num} ({zone}).")
+        if macd_val is not None and macd_sig_val is not None:
+            rel = "above" if macd_val > macd_sig_val else "below"
+            explanation_parts.append(f"MACD(12,26) is {rel} Signal(9).")
         if summary.get("trend_description"):
             explanation_parts.append(summary["trend_description"])
         explanation_parts.append(

@@ -57,6 +57,9 @@ class SupervisorResearchResponse(BaseModel):
     period: str
 
     workflow_status: Literal["completed", "partial", "failed"]
+    report_completeness: Literal[
+        "complete_full", "complete_selective", "partial", "unavailable"
+    ] = "unavailable"
     requested_agents: List[str] = Field(default_factory=list)
     execution_trace: List[str] = Field(default_factory=list)
 
