@@ -13,7 +13,7 @@ class FundamentalAnalysisRequest(BaseModel):
     net_income: Optional[float] = None
     total_assets: Optional[float] = Field(None, ge=0)
     total_debt: Optional[float] = Field(None, ge=0)
-    shareholders_equity: Optional[float] = Field(None, ge=0)
+    shareholders_equity: Optional[float] = None
 
     pe_ratio: Optional[float] = None
     pb_ratio: Optional[float] = None
@@ -44,6 +44,13 @@ class FundamentalAnalysisResponse(BaseModel):
 
     historical_comparison: Optional[str] = None
     peer_comparison: Optional[str] = None
+
+    reporting_period: Optional[str] = None
+    currency: Optional[str] = None
+    data_source: Optional[str] = None
+    revenue_growth_pct: Optional[float] = None
+    earnings_growth_pct: Optional[float] = None
+    threshold_basis: Optional[str] = None
 
     warnings: List[str] = Field(default_factory=list)
     data_limitations: List[str] = Field(default_factory=list)

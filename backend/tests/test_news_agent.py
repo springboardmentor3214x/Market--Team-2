@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -187,7 +188,8 @@ class TestNewsAgentModule5(unittest.TestCase):
                 )
             ],
         )
-        post_data = analyze_news(post_req, db=None)
+        dummy_user = SimpleNamespace(user_id="00000000-0000-0000-0000-000000000001")
+        post_data = analyze_news(post_req, current_user=dummy_user, db=None)
         self.assertEqual(post_data.ticker, "INFY")
         self.assertEqual(post_data.total_articles, 1)
         self.assertIn("investment recommendations", post_data.disclaimer)
@@ -205,6 +207,7 @@ class TestNewsAgentModule5(unittest.TestCase):
                 ticker="INFY",
                 company_name="Infosys",
                 max_articles=12,
+                current_user=dummy_user,
                 db=None,
             )
             self.assertEqual(get_data.ticker, "INFY")

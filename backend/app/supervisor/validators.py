@@ -1,114 +1,77 @@
-﻿from typing import Any
+from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ValidationError
-
-from backend.app.schemas.fundamental import FundamentalAnalysisResponse
-from backend.app.schemas.technical import TechnicalAnalysisResponse
-from backend.app.schemas.news import NewsAnalysisResponse
-from backend.app.schemas.risk import RiskAnalysisResponse
-
-
-AGENT_RESPONSE_MODELS = {
-    "fundamental": FundamentalAnalysisResponse,
-    "technical": TechnicalAnalysisResponse,
-    "news": NewsAnalysisResponse,
-    "risk": RiskAnalysisResponse,
-}
+from backend.app.validators.agent_output_validator import (
+    AGENT_RESPONSE_SCHEMAS as AGENT_RESPONSE_MODELS,
+    AgentValidationResult as ValidationResult,
+    _tickers_compatible,
+    validate_agent_output as validate_agent_semantic,
+    validate_supervisor_handoff,
+)
 
 
 def validate_agent_output(
     agent_name: str,
     output: Any,
     expected_ticker: str,
-) -> dict[str, Any]:
+    strict_semantic: bool = True,
+) -> Dict[str, Any]:
     """
-    Validate an agent response against its existing Pydantic schema.
+    Validate an agent response via the canonical semantic validator (Mohan + Prem).
 
-    Returns the validated response as a dictionary.
-    Raises ValueError when the agent name, response, or ticker is invalid.
+    Preserves Mahveen's return/exception contract (returns validated dict or raises
+    ValueError) while enforcing normalized ticker matching, NaN/range guards,
+    news source URL/date checks, and semantic completeness.
     """
-
-    if agent_name not in AGENT_RESPONSE_MODELS:
-        raise ValueError(f"Unknown agent: {agent_name}")
-
-    if output is None:
-        raise ValueError(f"{agent_name} agent returned no output")
-
-    response_model = AGENT_RESPONSE_MODELS[agent_name]
-
-    try:
-        if isinstance(output, BaseModel):
-            validated_output = response_model.model_validate(
-                output.model_dump()
-            )
-        else:
-            validated_output = response_model.model_validate(output)
-
-    except ValidationError as error:
-        raise ValueError(
-            f"{agent_name} agent returned an invalid response: {error}"
-        ) from error
-
-    result = validated_output.model_dump()
-
-    returned_ticker = str(result.get("ticker", "")).strip().upper()
-    requested_ticker = expected_ticker.strip().upper()
-
-    if not returned_ticker:
-        raise ValueError(
-            f"{agent_name} agent response does not contain a ticker"
-        )
-
-    if returned_ticker != requested_ticker:
-        raise ValueError(
-            f"{agent_name} agent returned ticker {returned_ticker}; "
-            f"expected {requested_ticker}"
-        )
-
-    return result
+    result = validate_agent_semantic(
+        agent=agent_name,
+        output=output,
+        expected_ticker=expected_ticker,
+        strict_semantic=strict_semantic,
+    )
+    if not result.is_valid or result.data is None:
+        detail = "; ".join(result.errors) or f"{agent_name} agent returned {result.status} output"
+        raise ValueError(detail)
+    return result.data
 
 
-def extract_agent_warnings(output: dict[str, Any]) -> list[str]:
-    """Collect warnings and data limitations from an agent response."""
-
+def extract_agent_warnings(output: Dict[str, Any]) -> List[str]:
+    """Collect deduplicated warnings and data limitations from an agent response."""
     warnings = output.get("warnings") or []
     limitations = output.get("data_limitations") or []
-
-    return list(dict.fromkeys(
-        str(item)
-        for item in warnings + limitations
-        if item
-    ))
+    return list(dict.fromkeys(str(item) for item in list(warnings) + list(limitations) if item))
 
 
 def is_incomplete_agent_output(
     agent_name: str,
-    output: dict[str, Any],
+    output: Dict[str, Any],
 ) -> bool:
     """
-    Identify valid but incomplete agent responses.
+    Identify valid responses that carry insufficient underlying data.
 
-    Insufficient data is not treated as an execution failure.
+    Delegates semantic checks to validate_agent_semantic while preserving
+    Mahveen's helper signature.
     """
+    if not isinstance(output, dict):
+        return True
+    ticker = str(output.get("ticker") or "")
+    if not ticker:
+        return True
+    result = validate_agent_semantic(
+        agent=agent_name,
+        output=output,
+        expected_ticker=ticker,
+        strict_semantic=True,
+    )
+    return result.status in {"incomplete", "unavailable"}
 
-    if agent_name == "technical":
-        return output.get("signal") == "insufficient_data"
 
-    if agent_name == "news":
-        return output.get("overall_sentiment") == "insufficient_data"
-
-    if agent_name == "risk":
-        return output.get("risk_level") == "undetermined"
-
-    if agent_name == "fundamental":
-        important_fields = (
-            "revenue",
-            "net_income",
-            "total_assets",
-            "total_debt",
-            "shareholders_equity",
-        )
-
-        return all(output.get(field) is None for field in important_fields)
-
-    return False
+__all__ = [
+    "AGENT_RESPONSE_MODELS",
+    "ValidationResult",
+    "_tickers_compatible",
+    "extract_agent_warnings",
+    "is_incomplete_agent_output",
+    "validate_agent_output",
+    "validate_agent_semantic",
+    "validate_supervisor_handoff",
+]

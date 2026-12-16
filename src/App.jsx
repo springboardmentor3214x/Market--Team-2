@@ -122,15 +122,15 @@ function App() {
           }
         />
 
-        {/* Module 7 - Supervisor Agent */}
-<Route
-  path="/supervisor-research"
-  element={
-    <ProtectedRoute>
-      <SupervisorResearch />
-    </ProtectedRoute>
-  }
-/>
+        {/* Module 7 Route - Supervisor Multi-Agent Orchestration */}
+        <Route
+          path="/supervisor-research"
+          element={
+            <ProtectedRoute>
+              <SupervisorResearch />
+            </ProtectedRoute>
+          }
+        />
 
 
         {/* 404 Route */}

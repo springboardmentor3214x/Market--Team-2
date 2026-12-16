@@ -5,6 +5,7 @@ from backend.app.routers.research import router as research_router
 from backend.app.routers.stocks import router as stocks_router
 from backend.app.routers.analysis import router as analysis_router
 from backend.app.routers.technical_analysis import router as technical_analysis_router
+from backend.app.routers.supervisor import router as supervisor_router
 
 __all__ = [
     "auth_router",
@@ -14,4 +15,5 @@ __all__ = [
     "stocks_router",
     "analysis_router",
     "technical_analysis_router",
+    "supervisor_router",
 ]

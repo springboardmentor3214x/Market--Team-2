@@ -1,42 +1,64 @@
-
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../services/api";
 import "./SupervisorResearch.css";
 
+const ALL_AGENTS = [
+  { id: "fundamental", label: "Fundamental" },
+  { id: "technical", label: "Technical" },
+  { id: "news", label: "News & Sentiment" },
+  { id: "risk", label: "Risk" },
+];
+
+const AGENT_ORDER = ["fundamental", "technical", "news", "risk"];
+
 function SupervisorResearch() {
   const [ticker, setTicker] = useState("TCS");
   const [market, setMarket] = useState("NSE");
-  const [period, setPeriod] = useState("1y");
+  const [period, setPeriod] = useState("6mo");
+  const [selectedAgents, setSelectedAgents] = useState(AGENT_ORDER);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const toggleAgent = (agentId) => {
+    setSelectedAgents((prev) =>
+      prev.includes(agentId)
+        ? prev.filter((item) => item !== agentId)
+        : AGENT_ORDER.filter((item) => item === agentId || prev.includes(item))
+    );
+  };
+
   const handleResearch = async (e) => {
     e.preventDefault();
+    if (!selectedAgents.length) {
+      setError("Please select at least one analysis agent.");
+      return;
+    }
+
     setLoading(true);
     setError("");
     setResult(null);
 
     try {
       const response = await api.post("/supervisor/research", {
-        ticker_symbol: ticker.trim().toUpperCase(),
+        ticker: ticker.trim().toUpperCase(),
         market,
-        requested_period: period,
+        period,
+        agents: selectedAgents,
       });
       setResult(response.data);
     } catch (err) {
+      const detail = err.response?.data?.detail;
       setError(
-        err.response?.data?.detail ||
-        "Unable to complete research. Check backend connection and login."
+        typeof detail === "string"
+          ? detail
+          : "Unable to complete research. Check backend connection and login."
       );
     } finally {
       setLoading(false);
     }
   };
-
-  const report = result?.report || {};
-  const agents = report.agents || {};
 
   const displayValue = (value) => {
     if (value === null || value === undefined || value === "") return "Not available";
@@ -58,10 +80,27 @@ function SupervisorResearch() {
     Object.entries(data || {})
       .filter(([key, value]) =>
         !excluded.includes(key) &&
-        !["warnings", "data_limitations", "articles", "key_events",
-          "corporate_events", "alternative_scenarios", "major_risks",
-          "financial_risks", "sector_risks", "agent_conflicts",
-          "conflicting_reports", "conflict_details"].includes(key) &&
+        ![
+          "warnings",
+          "data_limitations",
+          "articles",
+          "key_events",
+          "corporate_events",
+          "alternative_scenarios",
+          "major_risks",
+          "financial_risks",
+          "sector_risks",
+          "agent_conflicts",
+          "conflicting_reports",
+          "conflict_details",
+          "price_series",
+          "historical_comparison",
+          "peer_comparison",
+          "summary",
+          "explanation",
+          "profitability_summary",
+          "financial_stability",
+        ].includes(key) &&
         (typeof value !== "object" || value === null)
       )
       .map(([key, value]) => (
@@ -87,6 +126,20 @@ function SupervisorResearch() {
     );
   };
 
+  const statusClass = (wfStatus) => {
+    if (wfStatus === "completed") return "success";
+    if (wfStatus === "partial") return "warning";
+    return "error";
+  };
+
+  const agentSections = AGENT_ORDER
+    .map((name) => [name, result?.[name]])
+    .filter(([, data]) => data && typeof data === "object");
+
+  const completedAgentsCount = Object.values(result?.agent_statuses || {}).filter(
+    (entry) => entry?.status === "completed"
+  ).length;
+
   return (
     <div className="supervisor-page">
       <header className="supervisor-header">
@@ -100,9 +153,12 @@ function SupervisorResearch() {
         </Link>
       </header>
 
-      <section className="supervisor-form-section">
+      <section className="supervisor-form-card">
         <h2>Start Multi-Agent Research</h2>
-        <p>The Supervisor coordinates Fundamental, Technical, News, and Risk Analysis agents.</p>
+        <p>
+          The LangGraph Supervisor coordinates Fundamental, Technical, News, and Risk Analysis
+          agents with shared market data and semantic validation.
+        </p>
 
         <form onSubmit={handleResearch}>
           <label>
@@ -110,7 +166,7 @@ function SupervisorResearch() {
             <input
               value={ticker}
               onChange={(e) => setTicker(e.target.value)}
-              placeholder="Enter ticker, e.g. TCS"
+              placeholder="Enter ticker, e.g. INFY, TCS, AAPL"
               maxLength={20}
               required
             />
@@ -119,9 +175,11 @@ function SupervisorResearch() {
           <label>
             Market
             <select value={market} onChange={(e) => setMarket(e.target.value)}>
-              <option value="NSE">NSE</option>
-              <option value="BSE">BSE</option>
-              <option value="US">US</option>
+              <option value="AUTO">Auto Detect</option>
+              <option value="NSE">NSE (India)</option>
+              <option value="BSE">BSE (India)</option>
+              <option value="NASDAQ">NASDAQ (US)</option>
+              <option value="NYSE">NYSE (US)</option>
             </select>
           </label>
 
@@ -136,14 +194,39 @@ function SupervisorResearch() {
             </select>
           </label>
 
-          <button type="submit" disabled={loading || !ticker.trim()}>
+          <div className="supervisor-agents-selector">
+            <span className="supervisor-agents-label">Agents to Execute</span>
+            <div className="supervisor-agent-chips">
+              {ALL_AGENTS.map((agent) => {
+                const checked = selectedAgents.includes(agent.id);
+                return (
+                  <label
+                    key={agent.id}
+                    className={`supervisor-agent-chip ${checked ? "selected" : ""}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleAgent(agent.id)}
+                    />
+                    {agent.label}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading || !ticker.trim() || selectedAgents.length === 0}
+          >
             {loading ? "Research in progress..." : "Run Full Market Research"}
           </button>
         </form>
 
         {loading && (
           <p className="supervisor-loading">
-            The Supervisor is coordinating all four agents. Please wait.
+            The LangGraph Supervisor is coordinating the selected agents. Please wait.
           </p>
         )}
         {error && <div className="supervisor-error">{error}</div>}
@@ -154,65 +237,112 @@ function SupervisorResearch() {
           <div className="supervisor-result-heading">
             <div>
               <span className="supervisor-eyebrow">CONSOLIDATED RESULTS</span>
-              <h2>{result.ticker_symbol} Research Report</h2>
+              <h2>
+                {result.company_name
+                  ? `${result.company_name} (${result.ticker})`
+                  : `${result.ticker} Research Report`}
+              </h2>
             </div>
-            <span className={`supervisor-status ${result.final_status === "COMPLETED" ? "success" : "warning"}`}>
-              {result.final_status || "STATUS UNKNOWN"}
-            </span>
+            <div className="supervisor-badges">
+              <span className={`supervisor-status ${statusClass(result.workflow_status)}`}>
+                {result.workflow_status || "unknown"}
+              </span>
+              <span className="supervisor-status neutral">
+                {formatLabel(result.report_completeness || "unavailable")}
+              </span>
+            </div>
           </div>
 
           <div className="supervisor-summary">
             <h3>Supervisor Summary</h3>
-            <p>{result.summary || "No summary returned."}</p>
-          </div>
-
-          <h3>Agent Execution Status</h3>
-          <div className="supervisor-agent-grid">
-            {Object.entries(result.agent_status || {}).map(([name, status]) => (
-              <div className="supervisor-agent-card" key={name}>
-                <span>{formatLabel(name)}</span>
-                <strong>{displayValue(status)}</strong>
+            <p>
+              Executed {result.requested_agents?.length || 0} requested agent(s) for{" "}
+              <strong>{result.ticker}</strong> ({result.market}, {result.period}):{" "}
+              <strong>{completedAgentsCount}</strong> completed. Ready for Module 8 report:{" "}
+              <strong>{result.ready_for_report ? "Yes" : "No"}</strong>.
+            </p>
+            <div className="supervisor-metric-grid">
+              <div className="supervisor-metric">
+                <span>Task ID</span>
+                <strong>{displayValue(result.task_id)}</strong>
               </div>
-            ))}
-          </div>
-
-          <div className="supervisor-report">
-            <h3>Company Overview</h3>
-            <div className="supervisor-metric-grid">
-              {renderCards(report.metadata)}
+              <div className="supervisor-metric">
+                <span>Data Sources</span>
+                <strong>{displayValue(result.data_sources)}</strong>
+              </div>
+              <div className="supervisor-metric">
+                <span>Retrieved At</span>
+                <strong>{displayValue(result.retrieved_at)}</strong>
+              </div>
             </div>
           </div>
 
-          <div className="supervisor-report">
-            <h3>Data Validation</h3>
-            <div className="supervisor-metric-grid">
-              {renderCards(report.validation_report)}
-            </div>
+          <h3 className="supervisor-section-title">Agent Execution Status</h3>
+          <div className="supervisor-agent-grid">
+            {AGENT_ORDER.map((name) => {
+              const info = result.agent_statuses?.[name];
+              if (!info) return null;
+              return (
+                <div className="supervisor-agent-card" key={name}>
+                  <span>{formatLabel(name)}</span>
+                  <strong>{info.status}</strong>
+                  <div className="supervisor-agent-meta">
+                    Attempts: {info.attempts ?? 0} · Validation: {info.validation_status || "n/a"}
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
-          {Object.entries(agents).map(([name, data]) => (
+          {agentSections.map(([name, data]) => (
             <div className="supervisor-report" key={name}>
               <h3>{formatLabel(name)} Analysis</h3>
-              <div className="supervisor-metric-grid">
-                {renderCards(data)}
-              </div>
+              <div className="supervisor-metric-grid">{renderCards(data)}</div>
 
               {data.summary && <p>{data.summary}</p>}
               {data.explanation && <p>{data.explanation}</p>}
               {data.profitability_summary && <p>{data.profitability_summary}</p>}
               {data.financial_stability && <p>{data.financial_stability}</p>}
 
-              {renderList("Key Events", data.key_events)}
+              {Array.isArray(data.articles) && data.articles.length > 0 && (
+                <div className="supervisor-detail-list">
+                  <h4>News Articles</h4>
+                  <ul>
+                    {data.articles.map((article, idx) => (
+                      <li key={idx}>
+                        <a
+                          href={article.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="supervisor-article-link"
+                        >
+                          {article.headline}
+                        </a>{" "}
+                        — {article.source} ({article.published_at}) [{article.sentiment || "neutral"}]
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {renderList("Corporate / Key Events", data.corporate_events || data.key_events)}
               {renderList("Major Risks", data.major_risks)}
               {renderList("Financial Risks", data.financial_risks)}
+              {renderList("Sector Risks", data.sector_risks)}
+              {renderList("Alternative Scenarios", data.alternative_scenarios)}
               {renderList("Warnings", data.warnings)}
               {renderList("Data Limitations", data.data_limitations)}
             </div>
           ))}
 
-          {["warnings", "errors", "missing_data", "conflicts"].map((key) => (
+          {[
+            ["conflicting_findings", "Conflicting Findings"],
+            ["warnings", "Warnings"],
+            ["data_limitations", "Data Limitations"],
+            ["execution_trace", "LangGraph Execution Trace"],
+          ].map(([key, title]) => (
             <div className="supervisor-report" key={key}>
-              <h3>{formatLabel(key)}</h3>
+              <h3>{title}</h3>
               {result[key]?.length ? (
                 <ul>
                   {result[key].map((item, index) => (
@@ -226,8 +356,8 @@ function SupervisorResearch() {
           ))}
 
           <details className="supervisor-report">
-            <summary>View Full JSON (Developer Details)</summary>
-            <pre>{JSON.stringify(report, null, 2)}</pre>
+            <summary>View Full Response &amp; Module 8 Handoff JSON</summary>
+            <pre>{JSON.stringify(result, null, 2)}</pre>
           </details>
         </section>
       )}

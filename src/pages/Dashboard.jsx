@@ -5,21 +5,21 @@ import "./Dashboard.css";
 
 const dashboardItems = [
   {
+    title: "Full Market Research",
+    description:
+      "Run all four AI agents through the LangGraph Supervisor and review one consolidated report.",
+    icon: "🤖",
+    category: "AI SUPERVISOR",
+    path: "/supervisor-research",
+    color: "teal",
+  },
+  {
     title: "Stock Research",
     description:
       "Search stocks and explore historical prices, company profiles, and financial statements.",
     icon: "📈",
     category: "RESEARCH",
     path: "/stock-research",
-    color: "teal",
-  },
-  {
-    title: "Full Market Research",
-    description:
-      "Run all four AI agents through the Supervisor and generate one consolidated stock research report.",
-    icon: "🤖",
-    category: "AI SUPERVISOR",
-    path: "/supervisor-research",
     color: "teal",
   },
   {
