@@ -108,6 +108,31 @@ class TestPhaseBFixes(unittest.TestCase):
             self.assertEqual(res.earnings_growth_pct, 20.0)
             self.assertIn("TCS.NS", res.peer_comparison)
             self.assertEqual(res.currency, "INR")
+
+            # Ensure Operating Revenue (used by yfinance for companies like TCS.NS) resolves cleanly
+            from backend.app.services.fundamental_agent import run_fundamental_from_periods
+            op_rev_res = run_fundamental_from_periods(
+                db=db,
+                ticker="TCS",
+                company_name="Tata Consultancy Services Limited",
+                sector="IT",
+                currency="INR",
+                data_source="Yahoo Finance",
+                pe_ratio=18.0,
+                pb_ratio=7.5,
+                market_cap=8e12,
+                income_periods=[
+                    ("2026-03-31", {"Operating Revenue": 260000.0, "Net Income": 52000.0}),
+                    ("2025-03-31", {"Operating Revenue": 250000.0, "Net Income": 50000.0}),
+                ],
+                balance_periods=[
+                    ("2026-03-31", {"Total Assets": 180000.0, "Total Debt": 11000.0, "Stockholders Equity": 108000.0}),
+                ],
+            )
+            self.assertEqual(op_rev_res.revenue, 260000.0)
+            self.assertEqual(op_rev_res.net_margin_pct, 20.0)
+            self.assertEqual(op_rev_res.revenue_growth_pct, 4.0)
+            self.assertIsNotNone(op_rev_res.asset_turnover)
         finally:
             db.close()
 

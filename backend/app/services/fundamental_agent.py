@@ -365,7 +365,14 @@ def run_fundamental_from_periods(
     if not balance_data:
         limitations.append("No balance sheet found in DB or live feed.")
 
-    rev_keys = ("Total Revenue", "totalRevenue", "Revenue")
+    rev_keys = (
+        "Total Revenue",
+        "Operating Revenue",
+        "totalRevenue",
+        "operatingRevenue",
+        "Revenue",
+        "Gross Revenue",
+    )
     ni_keys = (
         "Net Income",
         "netIncome",
