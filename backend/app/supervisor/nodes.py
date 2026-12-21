@@ -19,6 +19,7 @@ from backend.app.services.risk_agent import (
     calculate_maximum_drawdown,
     risk_agent,
 )
+from backend.app.services.report_generator import build_report_document
 from backend.app.services.supervisor_market_context import (
     SharedMarketContext,
     fetch_shared_market_context,
@@ -184,6 +185,8 @@ def create_supervisor_workflow(
             "market": ctx.market,
             "sector": ctx.sector,
             "industry": ctx.industry,
+            "description": ctx.description,
+            "website": ctx.website,
             "currency": ctx.currency,
             "data_source": ctx.data_source,
             "pe_ratio": ctx.pe_ratio,
@@ -197,13 +200,17 @@ def create_supervisor_workflow(
             "yf_symbol": ctx.yf_symbol,
             "company_name": company_name,
             "market": ctx.market,
+            "exchange": ctx.market if ctx.market != "AUTO" else None,
             "sector": ctx.sector,
             "industry": ctx.industry,
+            "description": ctx.description,
+            "website": ctx.website,
             "currency": ctx.currency,
             "pe_ratio": ctx.pe_ratio,
             "pb_ratio": ctx.pb_ratio,
             "market_cap": ctx.market_cap,
             "data_source": ctx.data_source,
+            "retrieved_at": ctx.retrieved_at,
         }
         validation_report = {
             "status": "VALID" if ctx.historical_prices else "EMPTY",
@@ -735,12 +742,28 @@ def create_supervisor_workflow(
                 "risk": risk_data,
             },
             "agent_status": agent_status,
+            "agent_statuses": statuses,
             "retry_counts": state.get("retry_counts", {}),
             "errors": errors,
             "missing_data": missing_data,
             "conflicts": conflicts,
             "final_status": final_status_upper,
         }
+
+        # Automatically build structured Module 8 Research Report bundle (deterministic, no invented numbers)
+        try:
+            m8_doc = build_report_document(
+                {**final_report, "ready_for_report": ready},
+                task_id=state.get("task_id"),
+                metadata=state.get("metadata", {}),
+                agent_statuses=statuses,
+                db=db,
+                use_llm=False,
+            )
+            final_report["module8_report"] = m8_doc.model_dump()
+            summary = m8_doc.executive_summary or summary
+        except Exception:
+            logger.exception("Module 8 report assembly failed during finalize for ticker=%s", state["ticker"])
 
         _persist_research_report(
             db=db,

@@ -41,6 +41,12 @@ from backend.app.routers.supervisor import (
     router as supervisor_router,
 )
 
+# Module 8 router
+from backend.app.routers.reports import (
+    api_reports_router,
+    router as reports_router,
+)
+
 
 # Create database tables if they do not exist
 Base.metadata.create_all(bind=engine)
@@ -80,6 +86,8 @@ app.include_router(analysis_router)
 app.include_router(technical_analysis_router)
 app.include_router(supervisor_router)
 app.include_router(api_research_router)
+app.include_router(reports_router)
+app.include_router(api_reports_router)
 
 
 # --------------------------------------------------
@@ -94,6 +102,7 @@ app.include_router(stocks_router, prefix="/api/v1")
 app.include_router(analysis_router, prefix="/api/v1")
 app.include_router(technical_analysis_router, prefix="/api/v1")
 app.include_router(supervisor_router, prefix="/api/v1")
+app.include_router(reports_router, prefix="/api/v1")
 
 
 # --------------------------------------------------
@@ -119,6 +128,7 @@ def root():
             "Module 4: Technical Analysis Agent",
             "Module 5: News and Sentiment Analysis Agent",
             "Module 7: Supervisor Agent & LangGraph Orchestration",
+            "Module 8: AI-Powered Research Report Generation",
         ],
         "docs_url": "/docs"
     }

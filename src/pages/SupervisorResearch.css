@@ -301,6 +301,37 @@
   color: #1e293b;
 }
 
+.supervisor-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.supervisor-action-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 9px 15px;
+  border-radius: 8px;
+  border: 1px solid #0d9488;
+  background: #ffffff;
+  color: #0f766e;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.supervisor-action-btn.primary {
+  background: #0d9488;
+  color: #ffffff;
+}
+
+.supervisor-action-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .supervisor-report pre {
   padding: 16px;
   border-radius: 8px;

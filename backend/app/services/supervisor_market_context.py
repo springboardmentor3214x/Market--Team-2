@@ -28,6 +28,8 @@ class SharedMarketContext:
     company_name: str
     sector: Optional[str] = None
     industry: Optional[str] = None
+    description: Optional[str] = None
+    website: Optional[str] = None
     currency: Optional[str] = None
     data_source: Optional[str] = None
     pe_ratio: Optional[float] = None
@@ -136,6 +138,8 @@ def fetch_shared_market_context(
     resolved_name = company_name
     sector: Optional[str] = None
     industry: Optional[str] = None
+    description: Optional[str] = None
+    website: Optional[str] = None
     currency: Optional[str] = None
     primary_source: Optional[str] = None
     pe_ratio: Optional[float] = None
@@ -149,7 +153,7 @@ def fetch_shared_market_context(
     if db is not None:
         try:
             from backend.app.models.market_data import HistoricalPrice, StockMetadata
-            from models import FinancialStatement
+            from models import Company, FinancialStatement
 
             meta = db.query(StockMetadata).filter(StockMetadata.ticker.in_(candidate_tickers)).first()
             if meta:
@@ -163,6 +167,23 @@ def fetch_shared_market_context(
                 if meta.exchange:
                     resolved_market = meta.exchange
                 sources.append(f"DB:{meta.data_source or 'StockMetadata'}")
+
+            # Load company profile description & website from Module 2 companies table if available
+            try:
+                company_row = db.query(Company).filter(Company.ticker_symbol.in_(candidate_tickers)).first()
+                if company_row:
+                    resolved_name = resolved_name or company_row.company_name
+                    sector = sector or company_row.sector
+                    industry = industry or company_row.industry
+                    description = company_row.description or None
+                    website = company_row.website or None
+                    currency = currency or company_row.currency
+                    if market_cap is None and company_row.market_cap is not None:
+                        market_cap = float(company_row.market_cap)
+                    if company_row.exchange:
+                        resolved_market = company_row.exchange
+            except Exception:
+                pass
 
             rows = (
                 db.query(HistoricalPrice)
@@ -226,7 +247,13 @@ def fetch_shared_market_context(
             prices_stale = True
 
     need_live_prices = len(historical_prices) < 20 or prices_stale
-    need_live_info = not resolved_name or not sector or not income_periods or not balance_periods
+    need_live_info = (
+        not resolved_name
+        or not sector
+        or not description
+        or not income_periods
+        or not balance_periods
+    )
     live_refresh_failed = False
 
     if need_live_prices or need_live_info:
@@ -263,6 +290,8 @@ def fetch_shared_market_context(
                 resolved_name = resolved_name or info.get("longName") or info.get("shortName")
                 sector = sector or info.get("sector")
                 industry = industry or info.get("industry")
+                description = description or info.get("longBusinessSummary") or info.get("shortBusinessSummary")
+                website = website or info.get("website")
                 currency = currency or info.get("currency")
                 if pe_ratio is None and info.get("trailingPE") is not None:
                     pe_ratio = float(info["trailingPE"])
@@ -298,6 +327,8 @@ def fetch_shared_market_context(
         company_name=resolved_name or bare_ticker,
         sector=sector,
         industry=industry,
+        description=description,
+        website=website,
         currency=currency,
         data_source=primary_source,
         pe_ratio=pe_ratio,

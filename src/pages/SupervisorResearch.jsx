@@ -19,6 +19,7 @@ function SupervisorResearch() {
   const [selectedAgents, setSelectedAgents] = useState(AGENT_ORDER);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [downloadingFormat, setDownloadingFormat] = useState("");
   const [error, setError] = useState("");
 
   const toggleAgent = (agentId) => {
@@ -130,6 +131,34 @@ function SupervisorResearch() {
     if (wfStatus === "completed") return "success";
     if (wfStatus === "partial") return "warning";
     return "error";
+  };
+
+  const handleDownloadReport = async (format) => {
+    if (!result?.task_id) return;
+    setDownloadingFormat(format);
+    setError("");
+    try {
+      const response = await api.get(`/reports/${result.task_id}/download`, {
+        params: { format },
+        responseType: "blob",
+      });
+      const ext = format === "pdf" ? "pdf" : "md";
+      const dispo = response.headers?.["content-disposition"] || "";
+      const match = dispo.match(/filename="?([^";]+)"?/i);
+      const filename = match?.[1] || `${result.ticker || "STOCK"}_research_report.${ext}`;
+      const blobUrl = window.URL.createObjectURL(response.data);
+      const anchor = document.createElement("a");
+      anchor.href = blobUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch {
+      setError(`Unable to download ${format.toUpperCase()} report. Check that the task persisted cleanly.`);
+    } finally {
+      setDownloadingFormat("");
+    }
   };
 
   const agentSections = AGENT_ORDER
@@ -261,6 +290,32 @@ function SupervisorResearch() {
               <strong>{completedAgentsCount}</strong> completed. Ready for Module 8 report:{" "}
               <strong>{result.ready_for_report ? "Yes" : "No"}</strong>.
             </p>
+            {result.task_id && (
+              <div className="supervisor-report-actions">
+                <Link
+                  to={`/reports?task_id=${result.task_id}`}
+                  className="supervisor-action-btn primary"
+                >
+                  Open Full Report
+                </Link>
+                <button
+                  type="button"
+                  className="supervisor-action-btn"
+                  onClick={() => handleDownloadReport("pdf")}
+                  disabled={!!downloadingFormat}
+                >
+                  {downloadingFormat === "pdf" ? "Preparing PDF..." : "Download PDF"}
+                </button>
+                <button
+                  type="button"
+                  className="supervisor-action-btn"
+                  onClick={() => handleDownloadReport("markdown")}
+                  disabled={!!downloadingFormat}
+                >
+                  {downloadingFormat === "markdown" ? "Preparing MD..." : "Download Markdown"}
+                </button>
+              </div>
+            )}
             <div className="supervisor-metric-grid">
               <div className="supervisor-metric">
                 <span>Task ID</span>

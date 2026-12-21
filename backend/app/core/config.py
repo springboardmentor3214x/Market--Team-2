@@ -54,6 +54,12 @@ class Settings:
     # Market Data API Keys (loaded from environment; never hardcoded)
     ALPHA_VANTAGE_API_KEY: str = os.getenv("ALPHA_VANTAGE_API_KEY", "")
 
+    # Optional LLM Narrative Synthesis Settings (Module 8; disabled when key is unset)
+    REPORT_LLM_PROVIDER: str = os.getenv("REPORT_LLM_PROVIDER", "").strip().lower()
+    REPORT_LLM_MODEL: str = os.getenv("REPORT_LLM_MODEL", "").strip()
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "").strip()
+
     # Authorized Frontend CORS Origins (no wildcard "*")
     CORS_ORIGINS: List[str] = _load_cors_origins()
 

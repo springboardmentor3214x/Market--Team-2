@@ -14,6 +14,15 @@ const dashboardItems = [
     color: "teal",
   },
   {
+    title: "Research Reports",
+    description:
+      "View complete Sections A–G equity research reports with charts, conflicts, citations, and PDF/Markdown export.",
+    icon: "📄",
+    category: "REPORTS",
+    path: "/reports",
+    color: "blue",
+  },
+  {
     title: "Stock Research",
     description:
       "Search stocks and explore historical prices, company profiles, and financial statements.",
@@ -130,6 +139,10 @@ function Dashboard() {
 
           <Link to="/supervisor-research" className="sidebar-link">
             <span>🤖</span> Full Market Research
+          </Link>
+
+          <Link to="/reports" className="sidebar-link">
+            <span>📄</span> Research Reports
           </Link>
 
           <Link to="/technical-analysis" className="sidebar-link">
