@@ -5,6 +5,24 @@ import "./Dashboard.css";
 
 const dashboardItems = [
   {
+    title: "Full Market Research",
+    description:
+      "Run all four AI agents through the LangGraph Supervisor and review one consolidated report.",
+    icon: "🤖",
+    category: "AI SUPERVISOR",
+    path: "/supervisor-research",
+    color: "teal",
+  },
+  {
+    title: "Research Reports",
+    description:
+      "View complete Sections A–G equity research reports with charts, conflicts, citations, and PDF/Markdown export.",
+    icon: "📄",
+    category: "REPORTS",
+    path: "/reports",
+    color: "blue",
+  },
+  {
     title: "Stock Research",
     description:
       "Search stocks and explore historical prices, company profiles, and financial statements.",
@@ -119,6 +137,14 @@ function Dashboard() {
             <span>📈</span> Stock Research
           </Link>
 
+          <Link to="/supervisor-research" className="sidebar-link">
+            <span>🤖</span> Full Market Research
+          </Link>
+
+          <Link to="/reports" className="sidebar-link">
+            <span>📄</span> Research Reports
+          </Link>
+
           <Link to="/technical-analysis" className="sidebar-link">
             <span>📊</span> Technical Analysis
           </Link>
@@ -199,9 +225,9 @@ function Dashboard() {
 
               <button
                 className="welcome-button"
-                onClick={() => navigate("/stock-research")}
+                onClick={() => navigate("/supervisor-research")}
               >
-                Start Stock Research <span>→</span>
+                Start Full Market Research <span>→</span>
               </button>
             </div>
 

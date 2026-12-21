@@ -35,6 +35,18 @@ from backend.app.routers.analysis import router as analysis_router
 # Module 4 router
 from backend.app.routers.technical_analysis import router as technical_analysis_router
 
+# Module 7 router
+from backend.app.routers.supervisor import (
+    api_research_router,
+    router as supervisor_router,
+)
+
+# Module 8 router
+from backend.app.routers.reports import (
+    api_reports_router,
+    router as reports_router,
+)
+
 
 # Create database tables if they do not exist
 Base.metadata.create_all(bind=engine)
@@ -51,13 +63,13 @@ app = FastAPI(
 )
 
 
-# Configure CORS middleware for React frontend
+# Configure CORS Middleware for authorized frontend origins only
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -72,6 +84,10 @@ app.include_router(research_router)
 app.include_router(stocks_router)
 app.include_router(analysis_router)
 app.include_router(technical_analysis_router)
+app.include_router(supervisor_router)
+app.include_router(api_research_router)
+app.include_router(reports_router)
+app.include_router(api_reports_router)
 
 
 # --------------------------------------------------
@@ -85,6 +101,8 @@ app.include_router(research_router, prefix="/api/v1")
 app.include_router(stocks_router, prefix="/api/v1")
 app.include_router(analysis_router, prefix="/api/v1")
 app.include_router(technical_analysis_router, prefix="/api/v1")
+app.include_router(supervisor_router, prefix="/api/v1")
+app.include_router(reports_router, prefix="/api/v1")
 
 
 # --------------------------------------------------
@@ -109,6 +127,8 @@ def root():
             "Module 3: Fundamental & Risk Analysis Agents",
             "Module 4: Technical Analysis Agent",
             "Module 5: News and Sentiment Analysis Agent",
+            "Module 7: Supervisor Agent & LangGraph Orchestration",
+            "Module 8: AI-Powered Research Report Generation",
         ],
         "docs_url": "/docs"
     }

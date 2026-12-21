@@ -1,9 +1,12 @@
 
+import uuid
 import pytest
 from datetime import date, timedelta
+from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from backend.main import app
+from backend.app.core.deps import get_current_user
 from backend.app.db.session import get_db
 from backend.app.services.market_data import market_service
 
@@ -13,16 +16,39 @@ def override_get_db():
     yield None
 
 
+def override_get_current_user():
+    return SimpleNamespace(
+        user_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+        email="module3_test@example.com",
+    )
+
+
 @pytest.fixture
 def client():
     original_overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_get_current_user
 
     with TestClient(app) as test_client:
         yield test_client
 
     app.dependency_overrides.clear()
     app.dependency_overrides.update(original_overrides)
+
+
+def test_analysis_endpoints_require_authentication():
+    original_overrides = app.dependency_overrides.copy()
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as unauthed_client:
+            assert unauthed_client.post("/analysis/fundamental", json={"ticker": "INFY"}).status_code == 401
+            assert unauthed_client.post("/analysis/technical", json={"ticker": "INFY"}).status_code == 401
+            assert unauthed_client.post("/analysis/news", json={"ticker": "INFY", "articles": []}).status_code == 401
+            assert unauthed_client.post("/analysis/risk", json={"ticker": "INFY"}).status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(original_overrides)
 
 
 # -------------------------------

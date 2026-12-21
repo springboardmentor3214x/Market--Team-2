@@ -4,7 +4,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from backend.app.core.deps import get_current_user
 from backend.app.db.session import get_db
+from backend.app.models.user import User
 
 from backend.app.schemas.fundamental import (
     FundamentalAnalysisRequest,
@@ -27,6 +29,13 @@ from backend.app.services.fundamental_agent import fundamental_agent, run_fundam
 from backend.app.services.technical_agent import technical_agent
 from backend.app.services.news_agent import news_agent
 from backend.app.services.risk_agent import risk_agent, run_risk_from_db
+from backend.app.services.supervisor_persistence import (
+    PersistenceError,
+    TaskConflictError,
+    TaskNotFoundError,
+    TaskOwnershipError,
+    ensure_task_for_user,
+)
 
 from backend.app.services.market_data import market_service
 
@@ -45,7 +54,10 @@ router = APIRouter(
     "/fundamental",
     response_model=FundamentalAnalysisResponse
 )
-def analyze_fundamentals(payload: FundamentalAnalysisRequest):
+def analyze_fundamentals(
+    payload: FundamentalAnalysisRequest,
+    current_user: User = Depends(get_current_user),
+):
     """Run Fundamental Agent analysis."""
 
     financial_data = {
@@ -72,6 +84,7 @@ def analyze_fundamentals(payload: FundamentalAnalysisRequest):
 )
 def analyze_fundamentals_db(
     ticker: str,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -100,6 +113,7 @@ def analyze_fundamentals_db(
 )
 def analyze_technical(
     payload: TechnicalAnalysisRequest,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Fetch Module 2 historical data and run Technical Agent."""
@@ -144,9 +158,31 @@ def analyze_technical(
 )
 def analyze_news(
     payload: NewsAnalysisRequest,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Run News and Sentiment Agent analysis on supplied articles or auto-fetch live news."""
+    if payload.task_id:
+        try:
+            ensure_task_for_user(
+                db=db,
+                user_id=current_user.user_id,
+                ticker_symbol=payload.ticker,
+                market="AUTO",
+                requested_period="",
+                task_id=payload.task_id,
+            )
+        except TaskNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+        except TaskOwnershipError as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+        except TaskConflictError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        except PersistenceError:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Database verification failed.",
+            )
 
     return news_agent.analyze(payload, db=db)
 
@@ -160,6 +196,7 @@ def get_live_news_analysis(
     ticker: str,
     company_name: Optional[str] = Query(default=None, description="Optional company name for broader search"),
     max_articles: int = Query(default=12, ge=1, le=30),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Fetch live financial news & official announcements and run sentiment analysis."""
@@ -177,7 +214,10 @@ def get_live_news_analysis(
     "/risk",
     response_model=RiskAnalysisResponse
 )
-def analyze_risk(payload: RiskAnalysisRequest):
+def analyze_risk(
+    payload: RiskAnalysisRequest,
+    current_user: User = Depends(get_current_user),
+):
     """Run Risk Agent analysis."""
 
     return risk_agent.analyze(payload)
@@ -191,6 +231,7 @@ def analyze_risk(payload: RiskAnalysisRequest):
 def analyze_risk_db(
     ticker: str,
     period: str = Query(default="1y", description="Lookback period for volatility & drawdown (e.g. 3mo, 6mo, 1y)"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """

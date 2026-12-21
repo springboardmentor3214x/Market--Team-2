@@ -16,6 +16,8 @@ import TechnicalAnalysis from "./pages/TechnicalAnalysis";
 import NewsAnalysis from "./pages/NewsAnalysis";
 import FundamentalAnalysis from "./pages/FundamentalAnalysis";
 import RiskAnalysis from "./pages/RiskAnalysis";
+import SupervisorResearch from "./pages/SupervisorResearch";
+import ResearchReports from "./pages/ResearchReports";
 
 function NotFound() {
   return (
@@ -117,6 +119,26 @@ function App() {
           element={
             <ProtectedRoute>
               <RiskAnalysis />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Module 7 Route - Supervisor Multi-Agent Orchestration */}
+        <Route
+          path="/supervisor-research"
+          element={
+            <ProtectedRoute>
+              <SupervisorResearch />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Module 8 Route - AI-Powered Research Reports */}
+        <Route
+          path="/reports"
+          element={
+            <ProtectedRoute>
+              <ResearchReports />
             </ProtectedRoute>
           }
         />

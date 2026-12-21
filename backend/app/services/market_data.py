@@ -59,10 +59,14 @@ class MarketDataService:
 
     def fetch_alpha_vantage_quote(self, ticker: str) -> Optional[Dict[str, Any]]:
         """
-        Fetches GLOBAL_QUOTE from Alpha Vantage.
+        Fetches GLOBAL_QUOTE from Alpha Vantage when API key is configured.
         """
-        # Strip exchange suffix for Alpha Vantage US if applicable
-        symbol = ticker.split(".")[0] if "." in ticker and ticker.endswith((".NS", ".BO", ".BSE")) else ticker
+        if not self.api_key:
+            return None
+        # Do not mix Indian NSE/BSE symbols into US Alpha Vantage quote lookups
+        if ticker.upper().endswith((".NS", ".BO", ".BSE")):
+            return None
+        symbol = ticker.strip().upper()
         url = f"https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={symbol}&apikey={self.api_key}"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "MarketResearchAI/1.0"})
@@ -95,9 +99,13 @@ class MarketDataService:
 
     def fetch_alpha_vantage_history(self, ticker: str) -> Optional[pd.DataFrame]:
         """
-        Fetches TIME_SERIES_DAILY from Alpha Vantage.
+        Fetches TIME_SERIES_DAILY from Alpha Vantage when API key is configured.
         """
-        symbol = ticker.split(".")[0] if "." in ticker and ticker.endswith((".NS", ".BO", ".BSE")) else ticker
+        if not self.api_key:
+            return None
+        if ticker.upper().endswith((".NS", ".BO", ".BSE")):
+            return None
+        symbol = ticker.strip().upper()
         url = f"https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={self.api_key}"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "MarketResearchAI/1.0"})
@@ -214,7 +222,23 @@ class MarketDataService:
         df = df.drop_duplicates(subset=["date"]).copy()
         duplicates_removed = total_initial - len(df)
 
-        # 2. Check & handle missing / null values
+        # 2. Check & handle missing / invalid values
+        for col in ("open", "high", "low", "close"):
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+        df["volume"] = pd.to_numeric(df["volume"], errors="coerce")
+
+        # Reject rows with non-positive OHLC prices or negative volume
+        invalid_mask = (
+            (df["open"] <= 0)
+            | (df["high"] <= 0)
+            | (df["low"] <= 0)
+            | (df["close"] <= 0)
+            | (df["volume"] < 0)
+        )
+        anomalies_dropped = int(invalid_mask.fillna(False).sum())
+        if anomalies_dropped > 0:
+            df = df[~invalid_mask.fillna(False)].copy()
+
         missing_count = int(df[["open", "high", "low", "close", "volume"]].isna().sum().sum())
         # Impute missing prices using forward-fill then backward-fill
         df["close"] = df["close"].ffill().bfill()
@@ -227,7 +251,7 @@ class MarketDataService:
         df = df.sort_values(by="date", ascending=True).reset_index(drop=True)
 
         # 4. Numerical Logic Validation (High must be max, Low must be min)
-        anomalies = 0
+        anomalies = anomalies_dropped
         for i in range(len(df)):
             o = df.at[i, "open"]
             h = df.at[i, "high"]
@@ -269,11 +293,78 @@ class MarketDataService:
         period: str = "3mo"
     ) -> Dict[str, Any]:
         """
-        Coordinates Alpha Vantage + Fallback, runs Pandas validation, and persists to PostgreSQL.
+        Coordinates Alpha Vantage + Fallback, runs Pandas validation, filters by period,
+        caches fresh DB results (15-min TTL), and persists OHLCV & financial statements.
         """
-        ticker = ticker.strip().upper()
-        
-        # 1. Try Alpha Vantage first for quotes and history
+        from backend.app.services.supervisor_market_context import (
+            filter_prices_by_period,
+            resolve_ticker_and_market,
+        )
+
+        _, canonical_ticker, resolved_exchange = resolve_ticker_and_market(ticker)
+
+        # 0. Return fresh DB cache if retrieved within 15 minutes and enough rows exist
+        existing_meta = (
+            db.query(StockMetadata).filter(StockMetadata.ticker == canonical_ticker).first()
+        )
+        if existing_meta and existing_meta.retrieved_at:
+            ret_at = existing_meta.retrieved_at
+            if ret_at.tzinfo is None:
+                ret_at = ret_at.replace(tzinfo=datetime.timezone.utc)
+            age_secs = (datetime.datetime.now(datetime.timezone.utc) - ret_at).total_seconds()
+            if age_secs < 900:
+                cached_rows = (
+                    db.query(HistoricalPrice)
+                    .filter(HistoricalPrice.ticker == canonical_ticker)
+                    .order_by(HistoricalPrice.date.asc())
+                    .all()
+                )
+                cached_records = filter_prices_by_period(
+                    [
+                        {
+                            "date": str(r.date),
+                            "open": float(r.open),
+                            "high": float(r.high),
+                            "low": float(r.low),
+                            "close": float(r.close),
+                            "volume": int(r.volume),
+                        }
+                        for r in cached_rows
+                    ],
+                    period,
+                )
+                if cached_records:
+                    return {
+                        "ticker": canonical_ticker,
+                        "metadata": {
+                            "ticker": canonical_ticker,
+                            "name": existing_meta.name,
+                            "exchange": existing_meta.exchange or resolved_exchange,
+                            "currency": existing_meta.currency,
+                            "sector": existing_meta.sector,
+                            "industry": existing_meta.industry,
+                            "market_cap": existing_meta.market_cap,
+                            "pe_ratio": existing_meta.pe_ratio,
+                            "current_price": existing_meta.current_price,
+                            "price_change": existing_meta.price_change,
+                            "price_change_percent": existing_meta.price_change_percent,
+                            "data_source": existing_meta.data_source or "Database Cache",
+                            "retrieved_at": ret_at.isoformat(),
+                        },
+                        "validation_report": {
+                            "total_records": len(cached_records),
+                            "valid_records": len(cached_records),
+                            "anomalies_detected": 0,
+                            "missing_values_imputed": 0,
+                            "duplicates_removed": 0,
+                            "status": "CACHED_VALIDATED",
+                        },
+                        "historical_data": cached_records,
+                    }
+
+        ticker = canonical_ticker
+
+        # 1. Try Alpha Vantage first for quotes and history (US tickers when key configured)
         av_quote = self.fetch_alpha_vantage_quote(ticker)
         av_df = self.fetch_alpha_vantage_history(ticker)
 
@@ -281,17 +372,34 @@ class MarketDataService:
         quote_data = av_quote
         history_df = av_df
 
-        # If Alpha Vantage didn't return both (e.g. rate limit, Indian ticker), fallback to yfinance
+        # If Alpha Vantage didn't return both, fallback to yfinance
         if quote_data is None or history_df is None or history_df.empty:
             yf_res = self.fetch_yfinance_data(ticker, period=period)
             data_source = "Yahoo Finance"
             quote_data = quote_data or yf_res.get("quote", {})
             history_df = yf_res.get("df", pd.DataFrame())
 
-        # 2. Run Pandas Validation Pipeline
+        # 2. Run Pandas Validation Pipeline & period filtering
         validated = self.validate_and_organize_data(history_df)
         clean_df = validated["clean_df"]
         report = validated["report"]
+        if not clean_df.empty:
+            period_rows = filter_prices_by_period(
+                [
+                    {
+                        "date": str(row["date"]),
+                        "open": float(row["open"]),
+                        "high": float(row["high"]),
+                        "low": float(row["low"]),
+                        "close": float(row["close"]),
+                        "volume": int(row["volume"]),
+                    }
+                    for _, row in clean_df.iterrows()
+                ],
+                period,
+            )
+            allowed_dates = {r["date"] for r in period_rows}
+            clean_df = clean_df[clean_df["date"].astype(str).isin(allowed_dates)].reset_index(drop=True)
 
         # 3. Store / Cache Metadata in PostgreSQL
         existing_meta = db.query(StockMetadata).filter(StockMetadata.ticker == ticker).first()

@@ -29,6 +29,7 @@ class RiskAnalysisResponse(BaseModel):
 
     historical_volatility: Optional[float] = None
     maximum_drawdown: Optional[float] = None
+    maximum_drawdown_pct: Optional[float] = None
     volatility_period: Optional[str] = None
     observations_count: Optional[int] = None
 
@@ -40,5 +41,6 @@ class RiskAnalysisResponse(BaseModel):
     agent_conflicts: List[str] = Field(default_factory=list)
 
     explanation: Optional[str] = None
+    risk_basis: Optional[str] = None
     warnings: List[str] = Field(default_factory=list)
     data_limitations: List[str] = Field(default_factory=list)

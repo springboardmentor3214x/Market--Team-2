@@ -45,6 +45,12 @@ class NewsAnalysisRequest(BaseModel):
         description="If True or articles omitted, fetches live news and announcements from permitted sources"
     )
     max_articles: int = Field(default=12, ge=1, le=30)
+    max_age_days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        description="Recency filter window in days for retrieved news articles"
+    )
     task_id: Optional[str] = Field(
         default=None,
         description="Optional UUID of research_tasks to persist results and source_documents"

@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 
 import pandas as pd
 import requests
@@ -149,20 +149,43 @@ UNCERTAINTY_PATTERNS: List[str] = [
     r"\breportedly\b",
 ]
 
-OFFICIAL_SOURCE_INDICATORS: Tuple[str, ...] = (
+OFFICIAL_VERIFIED_DOMAINS: Tuple[str, ...] = (
     "sec.gov",
-    "bseindia",
-    "nseindia",
-    "prnewswire",
-    "businesswire",
-    "globenewswire",
-    "accesswire",
+    "bseindia.com",
+    "nseindia.com",
+    "prnewswire.com",
+    "businesswire.com",
+    "globenewswire.com",
+    "accesswire.com",
+)
+
+OFFICIAL_SOURCE_NAMES: Tuple[str, ...] = (
+    "bse india",
+    "nse india",
+    "sec edgar",
     "investor relations",
     "press release",
-    "official announcement",
     "exchange filing",
-    "company filing",
 )
+
+
+def parse_published_datetime(raw_date: Optional[str]) -> Optional[datetime]:
+    """Parses article publication date into UTC datetime; returns None when unparseable."""
+    if not raw_date or not str(raw_date).strip():
+        return None
+    text = str(raw_date).strip()
+    for fmt in ("%Y-%m-%d %H:%M UTC", "%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    try:
+        dt = parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
 
 KNOWN_COMPANY_MAP: Dict[str, Dict[str, object]] = {
     "INFY": {"name": "Infosys Limited", "aliases": ["infosys", "infy"], "yf": "INFY.NS", "domain": "infosys.com", "region": "IN"},
@@ -297,12 +320,26 @@ class NewsAgentService:
         headline: str,
         bare_ticker: str,
     ) -> Tuple[str, bool]:
-        """Distinguishes official company/exchange announcements from third-party news reports."""
-        combined = f"{source} {url or ''} {headline}".lower()
+        """Distinguishes verified official company/exchange domains from third-party news reports (R11)."""
         known = KNOWN_COMPANY_MAP.get(bare_ticker)
-        if known and str(known.get("domain", "")) in combined:
-            return "official_announcement", True
-        if any(ind in combined for ind in OFFICIAL_SOURCE_INDICATORS):
+        company_domain = str(known.get("domain", "")).lower() if known else ""
+
+        if url and url.strip():
+            try:
+                host = (urlparse(url.strip()).hostname or "").lower()
+            except Exception:
+                host = ""
+            if host:
+                if company_domain and (host == company_domain or host.endswith(f".{company_domain}")):
+                    return "official_announcement", True
+                if any(host == d or host.endswith(f".{d}") for d in OFFICIAL_VERIFIED_DOMAINS):
+                    return "official_announcement", True
+                # Verified third-party/non-official domain cannot be elevated by headline keywords
+                return "news_report", False
+
+        # Only when URL is absent, check exact authoritative source names
+        source_lower = source.strip().lower()
+        if any(name in source_lower for name in OFFICIAL_SOURCE_NAMES):
             return "official_announcement", True
         return "news_report", False
 
@@ -509,8 +546,31 @@ class NewsAgentService:
         return (yf_articles + rss_articles)[: max_articles * 2]
 
     @staticmethod
+    def _filter_by_recency(articles: List[NewsArticle], max_age_days: int) -> Tuple[List[NewsArticle], int]:
+        """Filters out stale articles older than max_age_days when publication date is parseable."""
+        if not articles:
+            return [], 0
+        now_utc = datetime.now(timezone.utc)
+        kept: List[NewsArticle] = []
+        dropped = 0
+        for art in articles:
+            raw_date = (art.published_at or "").strip()
+            parsed_dt: Optional[datetime] = None
+            for fmt in ("%Y-%m-%d %H:%M UTC", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%SZ"):
+                try:
+                    parsed_dt = datetime.strptime(raw_date, fmt).replace(tzinfo=timezone.utc)
+                    break
+                except ValueError:
+                    continue
+            if parsed_dt is not None and (now_utc - parsed_dt).days > max_age_days:
+                dropped += 1
+                continue
+            kept.append(art)
+        return kept, dropped
+
+    @staticmethod
     def _deduplicate_with_pandas(articles: List[NewsArticle], max_articles: int) -> Tuple[List[NewsArticle], int]:
-        """Uses Pandas to deduplicate articles by normalized headline and URL, and sort by date."""
+        """Uses Pandas to deduplicate exact and near-identical headlines/URLs and sort by date."""
         if not articles:
             return [], 0
 
@@ -536,10 +596,25 @@ class NewsAgentService:
         non_empty_urls = non_empty_urls.drop_duplicates(subset=["norm_url"], keep="first")
         df = pd.concat([non_empty_urls, empty_urls], ignore_index=True)
         df = df.sort_values(by=["is_official", "published_at"], ascending=[False, False])
-        removed_count = before_count - len(df)
 
-        kept_indices = df["idx"].tolist()[:max_articles]
-        return [articles[i] for i in kept_indices], removed_count
+        # Near-duplicate headline suppression via token Jaccard similarity >= 0.75 (B37)
+        kept_indices: List[int] = []
+        seen_token_sets: List[set] = []
+        for _, row in df.iterrows():
+            tokens = {t for t in row["norm_headline"].split() if len(t) > 2}
+            is_near_dup = False
+            if tokens:
+                for prev in seen_token_sets:
+                    union_len = len(tokens | prev)
+                    if union_len > 0 and (len(tokens & prev) / union_len) >= 0.75:
+                        is_near_dup = True
+                        break
+            if not is_near_dup:
+                seen_token_sets.append(tokens)
+                kept_indices.append(int(row["idx"]))
+
+        removed_count = before_count - len(kept_indices)
+        return [articles[i] for i in kept_indices[:max_articles]], removed_count
 
     def analyze(
         self,
@@ -591,8 +666,34 @@ class NewsAgentService:
                 ],
             )
 
+        recent_articles, stale_removed = self._filter_by_recency(
+            raw_articles, getattr(request, "max_age_days", 30)
+        )
+        if stale_removed > 0:
+            warnings.append(
+                f"Excluded {stale_removed} stale article(s) older than {getattr(request, 'max_age_days', 30)} days."
+            )
+
+        if not recent_articles:
+            return NewsAnalysisResponse(
+                ticker=request.ticker.strip().upper(),
+                company_name=resolved_name,
+                overall_sentiment="insufficient_data",
+                sentiment_score=0.0,
+                total_articles=0,
+                positive_count=0,
+                negative_count=0,
+                neutral_count=0,
+                warnings=warnings + [
+                    f"No recent articles within {getattr(request, 'max_age_days', 30)} days found for {resolved_name}."
+                ],
+                data_limitations=[
+                    "All retrieved items were outside the recency window or unavailable."
+                ],
+            )
+
         deduped_articles, duplicates_removed = self._deduplicate_with_pandas(
-            raw_articles, request.max_articles
+            recent_articles, request.max_articles
         )
         if duplicates_removed > 0:
             warnings.append(f"Removed {duplicates_removed} duplicate article(s) across sources.")
@@ -601,13 +702,23 @@ class NewsAgentService:
         corporate_events: List[CorporateEvent] = []
         key_events: List[str] = []
         scores: List[float] = []
+        missing_url_count = 0
+        incomplete_body_count = 0
 
         for art in deduped_articles:
             body_text = art.description or art.summary or ""
+            if len(body_text.strip()) < 25:
+                incomplete_body_count += 1
+            if not (art.url and art.url.strip().startswith(("http://", "https://"))):
+                missing_url_count += 1
+                cleaned_url = None
+            else:
+                cleaned_url = art.url.strip()
+
             full_text = f"{art.headline}. {body_text}".strip()
 
             source_type, inferred_official = self.classify_source_type(
-                art.source, art.url, art.headline, bare_ticker
+                art.source, cleaned_url, art.headline, bare_ticker
             )
             is_official = art.is_official or inferred_official
             final_source_type = "official_announcement" if is_official else art.source_type or source_type
@@ -626,7 +737,7 @@ class NewsAgentService:
                 headline=art.headline,
                 source=art.source,
                 published_at=art.published_at,
-                url=art.url,
+                url=cleaned_url,
                 description=art.description,
                 source_type=final_source_type,  # type: ignore[arg-type]
                 is_official=is_official,
@@ -690,37 +801,63 @@ class NewsAgentService:
         else:
             overall = "neutral"
 
-        # Identify conflicting reports and unconfirmed information
+        # Identify genuinely contradictory reports on shared event categories vs general mixed sentiment (B40)
         conflicting_reports: List[str] = []
         conflict_details: List[ConflictDetail] = []
 
         if positive > 0 and negative > 0:
-            pos_refs = [
-                ConflictSourceRef(
-                    source=a.source, headline=a.headline, sentiment="positive", url=a.url
+            pos_by_cat: Dict[str, List[NewsArticle]] = {}
+            neg_by_cat: Dict[str, List[NewsArticle]] = {}
+            for a in enriched_articles:
+                cat = a.category or "Company Business Updates"
+                if a.sentiment == "positive":
+                    pos_by_cat.setdefault(cat, []).append(a)
+                elif a.sentiment == "negative":
+                    neg_by_cat.setdefault(cat, []).append(a)
+
+            contradictory_cats = set(pos_by_cat.keys()) & set(neg_by_cat.keys())
+            if contradictory_cats:
+                for cat in sorted(contradictory_cats):
+                    pos_refs = [
+                        ConflictSourceRef(source=a.source, headline=a.headline, sentiment="positive", url=a.url)
+                        for a in pos_by_cat[cat][:2]
+                    ]
+                    neg_refs = [
+                        ConflictSourceRef(source=a.source, headline=a.headline, sentiment="negative", url=a.url)
+                        for a in neg_by_cat[cat][:2]
+                    ]
+                    msg = f"Contradictory reporting within '{cat}': sources disagree on positive vs negative impact."
+                    conflicting_reports.append(msg)
+                    conflict_details.append(
+                        ConflictDetail(
+                            conflict_type="divergent_sentiment",
+                            description=msg,
+                            sources=pos_refs + neg_refs,
+                        )
+                    )
+            else:
+                pos_refs = [
+                    ConflictSourceRef(source=a.source, headline=a.headline, sentiment="positive", url=a.url)
+                    for a in enriched_articles
+                    if a.sentiment == "positive"
+                ][:2]
+                neg_refs = [
+                    ConflictSourceRef(source=a.source, headline=a.headline, sentiment="negative", url=a.url)
+                    for a in enriched_articles
+                    if a.sentiment == "negative"
+                ][:2]
+                msg = (
+                    f"Mixed market sentiment across separate topics: {positive} positive vs {negative} negative "
+                    f"report(s) found for {resolved_name}."
                 )
-                for a in enriched_articles
-                if a.sentiment == "positive"
-            ][:3]
-            neg_refs = [
-                ConflictSourceRef(
-                    source=a.source, headline=a.headline, sentiment="negative", url=a.url
+                conflicting_reports.append(msg)
+                conflict_details.append(
+                    ConflictDetail(
+                        conflict_type="divergent_sentiment",
+                        description=msg,
+                        sources=pos_refs + neg_refs,
+                    )
                 )
-                for a in enriched_articles
-                if a.sentiment == "negative"
-            ][:3]
-            msg = (
-                f"Divergent sentiment across sources: {positive} positive vs {negative} negative "
-                f"report(s) found for {resolved_name}."
-            )
-            conflicting_reports.append(msg)
-            conflict_details.append(
-                ConflictDetail(
-                    conflict_type="divergent_sentiment",
-                    description=msg,
-                    sources=pos_refs + neg_refs,
-                )
-            )
 
         for a in enriched_articles:
             combined_text = f"{a.headline} {a.description or ''} {a.summary or ''}".lower()
@@ -749,6 +886,17 @@ class NewsAgentService:
             data_limitations.append(
                 "No direct official company announcements were identified; results rely on third-party financial news reports."
             )
+        if missing_url_count > 0:
+            data_limitations.append(
+                f"{missing_url_count} article(s) lacked a direct original URL and were not assigned placeholder links."
+            )
+        if incomplete_body_count > 0:
+            data_limitations.append(
+                f"{incomplete_body_count} article(s) contained headline-only or short snippets; classification relies on available text."
+            )
+        data_limitations.append(
+            "Sentiment uses VADER with financial lexicon scoring, which may miss subtle domain sarcasm or multi-clause earnings nuances."
+        )
 
         event_note = (
             f" Identified {len(corporate_events)} notable corporate event(s)"
@@ -782,11 +930,12 @@ class NewsAgentService:
                             if a.is_official and hasattr(SourceType, "COMPANY_FILING")
                             else SourceType.NEWS_ARTICLE.value
                         ),
-                        "source_url": a.url or f"https://finance.yahoo.com/quote/{bare_ticker}",
+                        "source_url": a.url,
                         "title": a.headline,
-                        "published_at": datetime.now(timezone.utc),
+                        "published_at": parse_published_datetime(a.published_at),
                     }
                     for a in enriched_articles
+                    if a.url
                 ]
                 sources_saved = bulk_save_source_documents(db, task_uuid, records)
                 upsert_agent_result(
