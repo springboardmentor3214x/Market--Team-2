@@ -14,6 +14,7 @@ import {
   ReferenceLine
 } from "recharts";
 
+import api from "../services/api";
 import "./TechnicalAnalysis.css";
 
 function TechnicalAnalysis() {
@@ -69,29 +70,14 @@ function TechnicalAnalysis() {
           dataSourceFromModule2 || "Module 2 Stock Research";
       }
 
-      const response = await fetch(
-        "http://127.0.0.1:8000/technical-analysis/analyze",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`
-          },
-          body: JSON.stringify(requestBody)
-        }
-      );
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          result.detail || "Unable to perform technical analysis."
-        );
-      }
-
-      setAnalysis(result);
+      const response = await api.post("/technical-analysis/analyze", requestBody);
+      setAnalysis(response.data);
     } catch (err) {
-      setError(err.message || "Something went wrong.");
+      setError(
+        err.response?.data?.detail ||
+          err.message ||
+          "Unable to perform technical analysis."
+      );
     } finally {
       setLoading(false);
     }

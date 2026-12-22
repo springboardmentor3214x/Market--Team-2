@@ -1,0 +1,35 @@
+databases:
+  - name: market-research-db
+    databaseName: stock_research_db
+    plan: free
+
+services:
+  - type: web
+    name: market-research-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile.backend
+    plan: free
+    healthCheckPath: /health/ready
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: DATABASE_URL
+        fromDatabase:
+          name: market-research-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ALPHA_VANTAGE_API_KEY
+        sync: false
+      - key: REPORT_LLM_PROVIDER
+        sync: false
+      - key: REPORT_LLM_MODEL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
