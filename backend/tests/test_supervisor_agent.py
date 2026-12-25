@@ -426,7 +426,7 @@ class TestSupervisorAgentModule7(unittest.TestCase):
             db.close()
 
     def test_supervisor_fastapi_routes_registered_and_sanitized(self):
-        route_paths = {route.path for route in app.routes}
+        route_paths = set(app.openapi()["paths"].keys())
         self.assertIn("/supervisor/graph", route_paths)
         self.assertIn("/supervisor/research", route_paths)
         self.assertIn("/supervisor/research/{ticker}", route_paths)
@@ -498,3 +498,6 @@ class TestSupervisorAgentModule7(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+

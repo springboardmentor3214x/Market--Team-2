@@ -83,10 +83,11 @@ class TestNewsAgentModule5(unittest.TestCase):
         )
         self.assertEqual(neu_label, "neutral")
 
-    def test_deduplication_and_corporate_events(self):
+    def test_deduplication_and_corporate_events(self) -> None:
         request = NewsAnalysisRequest(
             ticker="INFY",
             company_name="Infosys Limited",
+            max_age_days=60,
             articles=[
                 NewsArticle(
                     headline="Infosys signs $500M AI partnership with European bank",
@@ -172,7 +173,7 @@ class TestNewsAgentModule5(unittest.TestCase):
 
     @unittest.skipUnless(HAS_SQLALCHEMY, "sqlalchemy not installed in current Python environment")
     def test_api_endpoints_post_and_get(self):
-        route_paths = {route.path for route in app.routes}
+        route_paths = set(app.openapi()["paths"].keys())
         self.assertIn("/analysis/news", route_paths)
         self.assertIn("/analysis/news/{ticker}", route_paths)
 
@@ -217,3 +218,6 @@ class TestNewsAgentModule5(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+

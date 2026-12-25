@@ -60,7 +60,7 @@ class TestRiskAndFundamentalAgents(unittest.TestCase):
         self.assertGreater(len(res.data_limitations), 0)
 
     def test_risk_router_endpoints(self):
-        route_paths = {route.path for route in app.routes}
+        route_paths = set(app.openapi()["paths"].keys())
         self.assertIn("/analysis/risk", route_paths)
         self.assertIn("/analysis/risk/{ticker}", route_paths)
         self.assertIn("/analysis/fundamental/{ticker}", route_paths)
@@ -85,3 +85,6 @@ class TestRiskAndFundamentalAgents(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+

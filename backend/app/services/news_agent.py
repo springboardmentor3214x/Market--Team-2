@@ -574,6 +574,7 @@ class NewsAgentService:
             r"\bfinancial results announced\b",
             r"\bresults for the quarter ended\b",
             r"\bresults for q[1-4]\b",
+            r"\bq[1-4]\s+results\b",
             r"\b(?:announced|declared|released|reported)"
             r".{0,50}\b(?:quarterly results|financial results)\b",
             r"\b(?:q[1-4]|quarterly) results announced\b",
