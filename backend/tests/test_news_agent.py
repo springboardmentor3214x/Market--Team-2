@@ -1,3 +1,4 @@
+
 import sys
 import types
 import unittest
@@ -87,6 +88,7 @@ class TestNewsAgentModule5(unittest.TestCase):
         request = NewsAnalysisRequest(
             ticker="INFY",
             company_name="Infosys Limited",
+            max_age_days=365,
             articles=[
                 NewsArticle(
                     headline="Infosys signs $500M AI partnership with European bank",
