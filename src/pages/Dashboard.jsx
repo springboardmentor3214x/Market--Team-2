@@ -1,6 +1,7 @@
 
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import api from "../services/api";
 import "./Dashboard.css";
 
 const dashboardItems = [
@@ -16,7 +17,7 @@ const dashboardItems = [
   {
     title: "Research Reports",
     description:
-      "View complete Sections A–G equity research reports with charts, conflicts, citations, and PDF/Markdown export.",
+      "View complete equity research reports with charts, conflicts, citations, and PDF/Markdown export.",
     icon: "📄",
     category: "REPORTS",
     path: "/reports",
@@ -44,7 +45,7 @@ const dashboardItems = [
     title: "Fundamental Analysis",
     description:
       "Evaluate revenue, profitability margins, debt stability, P/E, P/B, and ROE ratios.",
-    icon: "🏦",
+    icon: "🧮",
     category: "FUNDAMENTALS",
     path: "/fundamental-analysis",
     color: "purple",
@@ -70,7 +71,7 @@ const dashboardItems = [
   {
     title: "Research History",
     description:
-      "Review your previous stock research and analysis activities.",
+      "Review previous stock research tasks and analysis activities.",
     icon: "🕘",
     category: "ACTIVITY",
     path: "/research-history",
@@ -81,39 +82,150 @@ const dashboardItems = [
     description:
       "Keep your selected stocks organized in one convenient place.",
     icon: "⭐",
-    category: "TRACKING",
-    path: "/watchlist",
-    color: "orange",
-  },
-  {
-    title: "Preferences",
-    description:
-      "Manage your research preferences and customize your workspace.",
-    icon: "⚙️",
     category: "SETTINGS",
-    path: "/preferences",
+    path: "/watchlist",
     color: "pink",
   },
 ];
 
+const statusInfo = (status) => {
+  const normalized = String(status || "").toLowerCase();
+
+  if (["completed", "success"].includes(normalized)) {
+    return { label: "Completed", className: "completed" };
+  }
+
+  if (["running", "in_progress", "in progress"].includes(normalized)) {
+    return { label: "In Progress", className: "running" };
+  }
+
+  if (normalized === "partial") {
+    return { label: "Partial", className: "partial" };
+  }
+
+  if (normalized === "failed") {
+    return { label: "Failed", className: "failed" };
+  }
+
+  return { label: "Pending", className: "pending" };
+};
+
+const formatDate = (value) => {
+  if (!value) return "Date unavailable";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "Date unavailable";
+
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
 function Dashboard() {
   const navigate = useNavigate();
+
   const [searchTerm, setSearchTerm] = useState("");
+  const [tasks, setTasks] = useState([]);
+  const [reports, setReports] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [taskError, setTaskError] = useState("");
+  const [reportError, setReportError] = useState("");
 
   const handleLogout = () => {
     sessionStorage.removeItem("token");
     navigate("/login");
   };
 
-  const filteredItems = dashboardItems.filter((item) => {
-    const searchText = searchTerm.toLowerCase();
+  const fetchDashboardData = useCallback(async (manual = false) => {
+    if (manual) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
 
-    return (
-      item.title.toLowerCase().includes(searchText) ||
-      item.description.toLowerCase().includes(searchText) ||
-      item.category.toLowerCase().includes(searchText)
+    setTaskError("");
+    setReportError("");
+
+    const [taskResult, reportResult] = await Promise.allSettled([
+      api.get("/supervisor/tasks", {
+        params: { limit: 10 },
+      }),
+      api.get("/reports"),
+    ]);
+
+    if (taskResult.status === "fulfilled") {
+      const data = taskResult.value.data;
+      setTasks(Array.isArray(data) ? data : []);
+    } else {
+      setTaskError(
+        taskResult.reason?.response?.data?.detail ||
+          "Unable to load research tasks."
+      );
+    }
+
+    if (reportResult.status === "fulfilled") {
+      const data = reportResult.value.data;
+      setReports(Array.isArray(data) ? data : []);
+    } else {
+      setReportError(
+        reportResult.reason?.response?.data?.detail ||
+          "Unable to load recent reports."
+      );
+    }
+
+    setLoading(false);
+    setRefreshing(false);
+  }, []);
+
+  useEffect(() => {
+    fetchDashboardData();
+
+    const interval = window.setInterval(() => {
+      fetchDashboardData(true);
+    }, 30000);
+
+    return () => window.clearInterval(interval);
+  }, [fetchDashboardData]);
+
+  const filteredItems = useMemo(() => {
+    const searchText = searchTerm.toLowerCase().trim();
+
+    if (!searchText) return dashboardItems;
+
+    return dashboardItems.filter((item) =>
+      `${item.title} ${item.description} ${item.category}`
+        .toLowerCase()
+        .includes(searchText)
     );
-  });
+  }, [searchTerm]);
+
+  const taskCounts = useMemo(() => {
+    return tasks.reduce(
+      (counts, task) => {
+        const status = statusInfo(task.status).className;
+        counts[status] = (counts[status] || 0) + 1;
+        counts.total += 1;
+        return counts;
+      },
+      {
+        total: 0,
+        completed: 0,
+        running: 0,
+        pending: 0,
+        failed: 0,
+        partial: 0,
+      }
+    );
+  }, [tasks]);
+
+  const recentReports = reports.slice(0, 5);
+  const recentTasks = tasks.slice(0, 6);
 
   return (
     <div className="dashboard-layout">
@@ -150,7 +262,7 @@ function Dashboard() {
           </Link>
 
           <Link to="/fundamental-analysis" className="sidebar-link">
-            <span>🏦</span> Fundamental Analysis
+            <span>🧮</span> Fundamental Analysis
           </Link>
 
           <Link to="/news-analysis" className="sidebar-link">
@@ -166,12 +278,8 @@ function Dashboard() {
           </Link>
 
           <Link to="/watchlist" className="sidebar-link">
-            <span>⭐</span> My Watchlist
+            <span>⭐</span> Watchlist
           </Link>
-
-          <div className="sidebar-label sidebar-settings-label">
-            PERSONAL
-          </div>
 
           <Link to="/preferences" className="sidebar-link">
             <span>⚙️</span> Preferences
@@ -212,15 +320,17 @@ function Dashboard() {
         <div className="dashboard-content">
           <section className="dashboard-welcome">
             <div>
-              <span className="welcome-label">WELCOME TO YOUR WORKSPACE</span>
+              <span className="welcome-label">
+                WELCOME TO YOUR WORKSPACE
+              </span>
 
               <h1>
                 Welcome to <span>Market Research AI</span>
               </h1>
 
               <p>
-                Your intelligent workspace for stock research,
-                technical analysis, and financial insights.
+                Your intelligent workspace for stock research, technical
+                analysis, AI-powered reports, and financial insights.
               </p>
 
               <button
@@ -237,6 +347,225 @@ function Dashboard() {
               <div className="decoration-ring ring-two" />
             </div>
           </section>
+
+          {/* Research statistics */}
+
+          <section className="dashboard-stats">
+            <div className="stat-card">
+              <div className="stat-icon stat-blue">📋</div>
+              <div>
+                <span>Total Research Tasks</span>
+                <strong>{loading ? "—" : taskCounts.total}</strong>
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-icon stat-green">✓</div>
+              <div>
+                <span>Completed</span>
+                <strong>{loading ? "—" : taskCounts.completed}</strong>
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-icon stat-orange">◷</div>
+              <div>
+                <span>In Progress</span>
+                <strong>{loading ? "—" : taskCounts.running}</strong>
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-icon stat-purple">📄</div>
+              <div>
+                <span>Research Reports</span>
+                <strong>{loading ? "—" : reports.length}</strong>
+              </div>
+            </div>
+          </section>
+
+          {/* Research task history */}
+
+          <section className="dashboard-panel">
+            <div className="panel-heading">
+              <div>
+                <span className="section-eyebrow">RESEARCH ACTIVITY</span>
+                <h2>Recent Research Tasks</h2>
+                <p>Track your latest AI research task execution.</p>
+              </div>
+
+              <div className="panel-actions">
+                <button
+                  className="refresh-button"
+                  onClick={() => fetchDashboardData(true)}
+                  disabled={refreshing}
+                >
+                  {refreshing ? "Refreshing..." : "↻ Refresh"}
+                </button>
+
+                <Link to="/research-history" className="panel-link">
+                  View History →
+                </Link>
+              </div>
+            </div>
+
+            <div className="task-summary">
+              <span>
+                <i className="summary-dot completed-dot" />
+                Completed: {taskCounts.completed}
+              </span>
+              <span>
+                <i className="summary-dot running-dot" />
+                In Progress: {taskCounts.running}
+              </span>
+              <span>
+                <i className="summary-dot pending-dot" />
+                Pending: {taskCounts.pending}
+              </span>
+              <span>
+                <i className="summary-dot failed-dot" />
+                Failed: {taskCounts.failed}
+              </span>
+            </div>
+
+            {taskError && (
+              <div className="dashboard-error">
+                {taskError}
+              </div>
+            )}
+
+            {loading ? (
+              <div className="dashboard-loading">
+                Loading research tasks...
+              </div>
+            ) : recentTasks.length === 0 ? (
+              <div className="dashboard-empty-state">
+                <span>📊</span>
+                <h3>No research tasks yet</h3>
+                <p>
+                  Start your first full market research to see its progress
+                  here.
+                </p>
+                <button
+                  onClick={() => navigate("/supervisor-research")}
+                >
+                  Start Research
+                </button>
+              </div>
+            ) : (
+              <div className="task-table-wrapper">
+                <table className="dashboard-task-table">
+                  <thead>
+                    <tr>
+                      <th>Stock</th>
+                      <th>Market</th>
+                      <th>Period</th>
+                      <th>Status</th>
+                      <th>Created</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {recentTasks.map((task) => {
+                      const status = statusInfo(task.status);
+
+                      return (
+                        <tr key={task.task_id}>
+                          <td>
+                            <strong className="task-ticker">
+                              {task.ticker_symbol}
+                            </strong>
+                          </td>
+                          <td>{task.market || "—"}</td>
+                          <td>{task.requested_period || "—"}</td>
+                          <td>
+                            <span
+                              className={`task-status ${status.className}`}
+                            >
+                              {status.label}
+                            </span>
+                          </td>
+                          <td>{formatDate(task.created_at)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Recent reports */}
+
+          <section className="dashboard-panel">
+            <div className="panel-heading">
+              <div>
+                <span className="section-eyebrow">GENERATED OUTPUT</span>
+                <h2>Recent Research Reports</h2>
+                <p>Quick access to your latest consolidated reports.</p>
+              </div>
+
+              <Link to="/reports" className="panel-link">
+                All Reports →
+              </Link>
+            </div>
+
+            {reportError && (
+              <div className="dashboard-error">
+                {reportError}
+              </div>
+            )}
+
+            {loading ? (
+              <div className="dashboard-loading">
+                Loading reports...
+              </div>
+            ) : recentReports.length === 0 ? (
+              <div className="dashboard-empty-state compact">
+                <span>📄</span>
+                <h3>No reports available</h3>
+                <p>
+                  Your generated research reports will appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="recent-report-list">
+                {recentReports.map((report) => {
+                  const status = statusInfo(report.workflow_status);
+
+                  return (
+                    <Link
+                      to={`/reports?report_id=${encodeURIComponent(
+                        report.report_id
+                      )}`}
+                      className="recent-report-item"
+                      key={report.report_id}
+                    >
+                      <div className="report-file-icon">📄</div>
+
+                      <div className="report-item-details">
+                        <strong>
+                          {report.company_name || report.ticker || "Research Report"}
+                        </strong>
+                        <span>
+                          {report.ticker || "—"} · {report.market || "Market"}
+                        </span>
+                        <small>{formatDate(report.created_at)}</small>
+                      </div>
+
+                      <span className={`task-status ${status.className}`}>
+                        {status.label}
+                      </span>
+
+                      <span className="report-open-arrow">→</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Workspace tools */}
 
           <section className="dashboard-section">
             <div className="section-heading">
@@ -319,7 +648,8 @@ function Dashboard() {
               <strong>Make better-informed research decisions</strong>
               <p>
                 Explore historical stock data, technical indicators,
-                and your saved research in one workspace.
+                AI-generated research reports, and your saved stocks in one
+                workspace.
               </p>
             </div>
           </section>

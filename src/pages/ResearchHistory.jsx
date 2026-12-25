@@ -1,6 +1,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { ArrowLeft, ArrowRight, RefreshCw, Search, History, TrendingUp, CheckCircle2, Clock3, AlertCircle, BarChart3 } from "lucide-react";
 import api from "../services/api";
 import "./ResearchHistory.css";
 
@@ -17,10 +18,60 @@ function ResearchHistory() {
       setLoading(true);
       setError("");
 
-      const response = await api.get("/research-history");
-      setHistory(Array.isArray(response.data) ? response.data : []);
-    } catch (error) {
-      console.error("Error fetching research history:", error);
+      const [historyResult, tasksResult] = await Promise.allSettled([
+        api.get("/research-history"),
+        api.get("/supervisor/tasks", { params: { limit: 100 } }),
+      ]);
+
+      const savedRecords =
+        historyResult.status === "fulfilled" &&
+        Array.isArray(historyResult.value.data)
+          ? historyResult.value.data
+          : [];
+
+      const supervisorTasks =
+        tasksResult.status === "fulfilled" &&
+        Array.isArray(tasksResult.value.data)
+          ? tasksResult.value.data
+          : [];
+
+      if (
+        historyResult.status === "rejected" &&
+        tasksResult.status === "rejected"
+      ) {
+        throw new Error("Unable to retrieve research records.");
+      }
+
+      const formattedTasks = supervisorTasks.map((task) => ({
+        id: `task-${task.task_id}`,
+        company_name: task.ticker_symbol || "Unknown Company",
+        stock_symbol: task.ticker_symbol || "",
+        created_at: task.created_at,
+        market: task.market,
+        requested_period: task.requested_period,
+        status: task.status,
+        source: "supervisor",
+      }));
+
+      const formattedHistory = savedRecords.map((item) => ({
+        ...item,
+        source: "history",
+      }));
+
+      const combinedRecords = [
+        ...formattedTasks,
+        ...formattedHistory,
+      ];
+
+      combinedRecords.sort(
+        (a, b) =>
+          new Date(b.created_at || 0).getTime() -
+          new Date(a.created_at || 0).getTime()
+      );
+
+      setHistory(combinedRecords);
+    } catch (err) {
+      console.error("Error fetching research history:", err);
       setError("Unable to load research history. Please try again.");
     } finally {
       setLoading(false);
@@ -39,7 +90,8 @@ function ResearchHistory() {
     return history.filter(
       (item) =>
         item.company_name?.toLowerCase().includes(term) ||
-        item.stock_symbol?.toLowerCase().includes(term)
+        item.stock_symbol?.toLowerCase().includes(term) ||
+        item.market?.toLowerCase().includes(term)
     );
   }, [history, searchTerm]);
 
@@ -61,6 +113,42 @@ function ResearchHistory() {
     });
   };
 
+  const getStatus = (item) => {
+    if (item.source !== "supervisor") {
+      return { label: "Research Record", type: "completed" };
+    }
+
+    const status = (item.status || "").toUpperCase();
+
+    if (status === "COMPLETED") {
+      return { label: "Completed", type: "completed" };
+    }
+
+    if (status === "RUNNING") {
+      return { label: "In Progress", type: "running" };
+    }
+
+    if (status === "PENDING") {
+      return { label: "Pending", type: "pending" };
+    }
+
+    if (status === "FAILED") {
+      return { label: "Failed", type: "failed" };
+    }
+
+    if (status === "PARTIAL") {
+      return { label: "Partially Completed", type: "partial" };
+    }
+
+    return { label: item.status || "Research Task", type: "pending" };
+  };
+
+  const completedCount = history.filter(
+    (item) =>
+      item.source === "supervisor" &&
+      item.status?.toUpperCase() === "COMPLETED"
+  ).length;
+
   return (
     <div className="history-page">
       <header className="history-topbar">
@@ -73,38 +161,60 @@ function ResearchHistory() {
           className="history-back-button"
           onClick={() => navigate("/dashboard")}
         >
-          ← Dashboard
+          <ArrowLeft size={16} />
+          Dashboard
         </button>
       </header>
 
       <main className="history-main">
         <section className="history-hero">
-          <div>
-            <span className="history-eyebrow">YOUR WORKSPACE</span>
+          <div className="history-hero-content">
+            <span className="history-eyebrow">
+              YOUR WORKSPACE / ACTIVITY
+            </span>
+
             <h1>Research History</h1>
+
             <p>
-              Keep track of the companies you have researched and
-              revisit your research activity.
+              Keep track of the companies you have researched,
+              monitor completed analysis and revisit your activity.
             </p>
+
+            <div className="history-hero-meta">
+              <span><History size={15} /> Research activity</span>
+              <span><BarChart3 size={15} /> Market insights</span>
+            </div>
           </div>
 
-          <div className="history-hero-icon">↗</div>
+          <div className="history-hero-visual">
+            <div className="history-visual-circle">
+              <TrendingUp size={48} />
+            </div>
+            <span className="history-visual-dot dot-one"></span>
+            <span className="history-visual-dot dot-two"></span>
+          </div>
         </section>
 
         <section className="history-stats">
           <div className="history-stat-card">
-            <div className="history-stat-icon">▤</div>
+            <div className="history-stat-icon blue">
+              <History size={22} />
+            </div>
             <div>
               <span>Total Research Records</span>
               <h2>{history.length}</h2>
+              <small>All your research activity</small>
             </div>
           </div>
 
           <div className="history-stat-card">
-            <div className="history-stat-icon">⌕</div>
+            <div className="history-stat-icon green">
+              <CheckCircle2 size={22} />
+            </div>
             <div>
-              <span>Matching Records</span>
-              <h2>{filteredHistory.length}</h2>
+              <span>Completed Research</span>
+              <h2>{completedCount}</h2>
+              <small>Successfully completed tasks</small>
             </div>
           </div>
         </section>
@@ -112,8 +222,9 @@ function ResearchHistory() {
         <section className="history-content">
           <div className="history-section-heading">
             <div>
+              <span className="history-section-label">YOUR ACTIVITY</span>
               <h2>Previous Research</h2>
-              <p>Browse your saved research activity.</p>
+              <p>Browse and search your saved research activity.</p>
             </div>
 
             <button
@@ -121,19 +232,31 @@ function ResearchHistory() {
               onClick={fetchHistory}
               disabled={loading}
             >
-              ↻ {loading ? "Loading..." : "Refresh"}
+              <RefreshCw
+                size={16}
+                className={loading ? "history-refresh-spin" : ""}
+              />
+              {loading ? "Refreshing..." : "Refresh"}
             </button>
           </div>
 
           {!loading && !error && history.length > 0 && (
             <div className="history-search">
-              <span>⌕</span>
+              <Search size={19} />
               <input
                 type="text"
-                placeholder="Search by company name or stock symbol..."
+                placeholder="Search by company name, symbol or market..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
+              {searchTerm && (
+                <button
+                  className="history-clear-search"
+                  onClick={() => setSearchTerm("")}
+                >
+                  Clear
+                </button>
+              )}
             </div>
           )}
 
@@ -145,26 +268,32 @@ function ResearchHistory() {
             </div>
           ) : error ? (
             <div className="history-state">
-              <div className="history-state-icon">!</div>
+              <div className="history-state-icon error">
+                <AlertCircle size={26} />
+              </div>
               <h3>Something went wrong</h3>
               <p>{error}</p>
               <button onClick={fetchHistory}>Try Again</button>
             </div>
           ) : history.length === 0 ? (
             <div className="history-state">
-              <div className="history-state-icon">▤</div>
+              <div className="history-state-icon">
+                <History size={27} />
+              </div>
               <h3>No Research History Yet</h3>
               <p>
                 Your researched companies will appear here when
                 research records are available.
               </p>
               <button onClick={() => navigate("/stock-research")}>
-                Start Researching →
+                Start Researching <ArrowRight size={16} />
               </button>
             </div>
           ) : filteredHistory.length === 0 ? (
             <div className="history-state">
-              <div className="history-state-icon">⌕</div>
+              <div className="history-state-icon">
+                <Search size={26} />
+              </div>
               <h3>No Matching Records</h3>
               <p>Try another company name or stock symbol.</p>
               <button onClick={() => setSearchTerm("")}>
@@ -173,36 +302,57 @@ function ResearchHistory() {
             </div>
           ) : (
             <div className="history-list">
-              {filteredHistory.map((item) => (
-                <article className="history-item" key={item.id}>
-                  <div className="history-company-icon">
-                    {item.stock_symbol?.charAt(0)?.toUpperCase() || "S"}
-                  </div>
+              {filteredHistory.map((item) => {
+                const status = getStatus(item);
 
-                  <div className="history-company-details">
-                    <h3>{item.company_name || "Unknown Company"}</h3>
-                    <span className="history-symbol">
-                      {item.stock_symbol || "Symbol unavailable"}
-                    </span>
-                  </div>
+                return (
+                  <article className="history-item" key={item.id}>
+                    <div className="history-company-icon">
+                      {item.stock_symbol?.charAt(0)?.toUpperCase() || "S"}
+                    </div>
 
-                  <div className="history-record-status">
-                    <span className="history-status-dot"></span>
-                    Research Record
-                  </div>
+                    <div className="history-company-details">
+                      <h3>{item.company_name || "Unknown Company"}</h3>
+                      <div className="history-company-meta">
+                        <span>{item.stock_symbol || "Symbol unavailable"}</span>
+                        {item.market && <span>{item.market}</span>}
+                        {item.requested_period && (
+                          <span>{item.requested_period}</span>
+                        )}
+                      </div>
+                    </div>
 
-                  <div className="history-date">
-                    <span>RESEARCH DATE</span>
-                    <p>{formatDate(item.created_at)}</p>
-                  </div>
-                </article>
-              ))}
+                    <div className={`history-record-status ${status.type}`}>
+                      {status.type === "completed" ? (
+                        <CheckCircle2 size={14} />
+                      ) : status.type === "running" ? (
+                        <Clock3 size={14} />
+                      ) : (
+                        <AlertCircle size={14} />
+                      )}
+                      {status.label}
+                    </div>
+
+                    <div className="history-date">
+                      <span>RESEARCH DATE</span>
+                      <p>{formatDate(item.created_at)}</p>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {!loading && !error && history.length > 0 && (
+            <div className="history-bottom-note">
+              <History size={15} />
+              Showing {filteredHistory.length} of {history.length} research records
             </div>
           )}
         </section>
 
         <footer className="history-footer">
-          <span>Market Research AI</span>
+          <span>© Market Research AI</span>
           <span>Your research activity, organized in one place.</span>
         </footer>
       </main>

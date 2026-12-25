@@ -1,3 +1,4 @@
+
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -40,7 +41,9 @@ class SupervisorResearchRequest(BaseModel):
 
     @field_validator("agents")
     @classmethod
-    def ensure_unique_non_empty_agents(cls, value: List[AgentNameLiteral]) -> List[AgentNameLiteral]:
+    def ensure_unique_non_empty_agents(
+        cls, value: List[AgentNameLiteral]
+    ) -> List[AgentNameLiteral]:
         if not value:
             raise ValueError("At least one valid agent must be selected.")
         seen = set()
@@ -115,6 +118,18 @@ class ResearchTaskStatusResponse(BaseModel):
     created_at: Optional[str] = None
     completed_at: Optional[str] = None
     agents: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+# Module 9: Research task history response
+class ResearchTaskHistoryItem(BaseModel):
+    task_id: str
+    ticker_symbol: str
+    market: str
+    requested_period: str
+    status: str
+    error_message: Optional[str] = None
+    created_at: Optional[str] = None
+    completed_at: Optional[str] = None
 
 
 class AsyncResearchAcceptedResponse(BaseModel):

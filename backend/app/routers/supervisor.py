@@ -1,3 +1,4 @@
+
 import logging
 import uuid
 from typing import Optional
@@ -6,11 +7,13 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 from sqlalchemy.orm import Session
 
 from backend.app.core.deps import get_current_user
+from backend.app.crud import get_research_tasks_by_user
 from backend.app.db.session import SessionLocal, get_db
 from backend.app.models.user import User
 from backend.app.schemas.supervisor import (
     AsyncResearchAcceptedResponse,
     MarketLiteral,
+    ResearchTaskHistoryItem,
     ResearchTaskStatusResponse,
     SupervisorResearchRequest,
     SupervisorResearchResponse,
@@ -213,6 +216,46 @@ def run_supervised_research_by_ticker(
         )
 
 
+# Module 9: Authenticated research task history
+@router.get(
+    "/tasks",
+    response_model=list[ResearchTaskHistoryItem],
+    summary="Get authenticated user's research task history",
+)
+def get_supervised_task_history(
+    limit: int = 20,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Returns the latest research tasks belonging to the authenticated user."""
+
+    if not 1 <= limit <= 100:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Limit must be between 1 and 100",
+        )
+
+    tasks = get_research_tasks_by_user(
+        db,
+        user_id=current_user.user_id,
+        limit=limit,
+    )
+
+    return [
+        ResearchTaskHistoryItem(
+            task_id=str(task.task_id),
+            ticker_symbol=task.ticker_symbol,
+            market=task.market,
+            requested_period=task.requested_period,
+            status=task.status.value,
+            error_message=task.error_message,
+            created_at=task.created_at.isoformat() if task.created_at else None,
+            completed_at=task.completed_at.isoformat() if task.completed_at else None,
+        )
+        for task in tasks
+    ]
+
+
 @router.get(
     "/status/{task_id}",
     response_model=ResearchTaskStatusResponse,
@@ -237,6 +280,7 @@ api_research_router = APIRouter(
     prefix="/api/research",
     tags=["Module 7 - Supervisor & Multi-Agent Orchestration"],
 )
+
 api_research_router.add_api_route(
     "",
     run_supervised_research,
@@ -244,6 +288,7 @@ api_research_router.add_api_route(
     response_model=SupervisorResearchResponse,
     summary="Run authenticated multi-agent LangGraph stock research workflow (PDF Section 6 alias)",
 )
+
 api_research_router.add_api_route(
     "/async",
     start_supervised_research_async,
@@ -252,6 +297,7 @@ api_research_router.add_api_route(
     status_code=status.HTTP_202_ACCEPTED,
     summary="Start asynchronous LangGraph research (PDF Section 6 alias)",
 )
+
 api_research_router.add_api_route(
     "/{task_id}/status",
     get_supervised_task_status,
