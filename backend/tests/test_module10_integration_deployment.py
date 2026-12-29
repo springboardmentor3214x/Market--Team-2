@@ -26,7 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class TestModule10IntegrationAndDeployment(unittest.TestCase):
-    """Module 10 (Member 4): End-to-end integration, security config, health probes, and deployment checks."""
+    """Module 10: End-to-end integration, security config, health probes, and deployment checks."""
 
     def setUp(self):
         self.engine = create_engine(
@@ -167,7 +167,7 @@ class TestModule10IntegrationAndDeployment(unittest.TestCase):
 
     def test_complete_end_to_end_workflow_with_isolation_and_exports(self):
         """
-        PDF Section 4 Part B complete application workflow:
+        Complete application workflow:
         register -> login -> watchlist -> supervisor research -> task status ->
         Module 8 report generation -> PDF & Markdown download -> cross-user isolation.
         """

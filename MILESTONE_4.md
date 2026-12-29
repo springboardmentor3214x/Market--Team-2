@@ -26,7 +26,7 @@
 - **Readiness Probe (Render + PostgreSQL):** https://market-research-backend-2a07.onrender.com/health/ready (`200 OK`, `database: connected`, `environment: production`)
 - **CORS & Auth:** allows Vercel origin (`200`), rejects untrusted origin (`400`), returns `401` on unauthenticated `/reports`, `/watchlist`, and `/supervisor/tasks`.
 
-> **Operational reminder:** Render's free-tier PostgreSQL database expires **30 days** after creation and sleeps after inactivity (~30–60 s cold start). Export a backup (`pg_dump`) or re-provision/upgrade before the final evaluation / SME presentation if needed.
+> **Hosting note:** Render's free-tier PostgreSQL expires 30 days after creation, and free-tier web services sleep after inactivity (~30–60 s cold start). Use `pg_dump` backups or a paid plan for long-term persistence.
 
 ## Verification & Key Commits / PRs
 - Tests: `test_module8_reports.py` (6/6) and `test_module10_integration_deployment.py` (6/6) — all passing.

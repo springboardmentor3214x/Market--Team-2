@@ -275,7 +275,7 @@ def get_supervised_task_status(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
 
 
-# PDF Section 6 compatibility aliases: POST /api/research & GET /api/research/{task_id}/status
+# Compatibility aliases: POST /api/research & GET /api/research/{task_id}/status
 api_research_router = APIRouter(
     prefix="/api/research",
     tags=["Module 7 - Supervisor & Multi-Agent Orchestration"],
@@ -286,7 +286,7 @@ api_research_router.add_api_route(
     run_supervised_research,
     methods=["POST"],
     response_model=SupervisorResearchResponse,
-    summary="Run authenticated multi-agent LangGraph stock research workflow (PDF Section 6 alias)",
+    summary="Run authenticated multi-agent LangGraph stock research workflow (API alias)",
 )
 
 api_research_router.add_api_route(
@@ -295,7 +295,7 @@ api_research_router.add_api_route(
     methods=["POST"],
     response_model=AsyncResearchAcceptedResponse,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Start asynchronous LangGraph research (PDF Section 6 alias)",
+    summary="Start asynchronous LangGraph research (API alias)",
 )
 
 api_research_router.add_api_route(
@@ -303,5 +303,5 @@ api_research_router.add_api_route(
     get_supervised_task_status,
     methods=["GET"],
     response_model=ResearchTaskStatusResponse,
-    summary="Poll authenticated research task & per-agent status (PDF Section 6 alias)",
+    summary="Poll authenticated research task & per-agent status (API alias)",
 )

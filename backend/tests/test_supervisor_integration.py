@@ -139,7 +139,7 @@ def _sample_articles(sentiment_flavor: str = "positive") -> List[NewsArticle]:
 
 
 class TestSupervisorMember4Integration(unittest.TestCase):
-    """Member 4 integration suite covering real agent execution, error handling, DB persistence, and PDF Section 8 scenarios."""
+    """Integration suite covering real agent execution, error handling, DB persistence, and orchestration scenarios."""
 
     def setUp(self):
         self.engine = create_engine(
@@ -167,7 +167,7 @@ class TestSupervisorMember4Integration(unittest.TestCase):
         self.engine.dispose()
 
     def test_scenario_1_all_four_real_agents_succeed_and_persist(self):
-        """PDF Scenario 1: All 4 real agent wrappers execute end-to-end and persist to DB."""
+        """Scenario 1: All 4 real agent wrappers execute end-to-end and persist to DB."""
         ctx = _make_shared_context("INFY", "Infosys Limited", trend="up")
 
         with patch.object(news_agent, "fetch_live_news", return_value=_sample_articles("positive")):
@@ -207,7 +207,7 @@ class TestSupervisorMember4Integration(unittest.TestCase):
         self.assertEqual(len(source_rows), 2)
 
     def test_scenario_2_news_agent_fails_once_then_retries_and_succeeds(self):
-        """PDF Scenario 2: News Agent fails once with transient TimeoutError, retries, and succeeds."""
+        """Scenario 2: News Agent fails once with transient TimeoutError, retries, and succeeds."""
         ctx = _make_shared_context("INFY", "Infosys Limited", trend="up")
         call_count = {"n": 0}
 
@@ -242,7 +242,7 @@ class TestSupervisorMember4Integration(unittest.TestCase):
         self.assertEqual(len(source_rows), 2)
 
     def test_scenario_3_news_agent_fails_repeatedly_marks_unavailable_and_continues(self):
-        """PDF Scenario 3: News Agent exhausts retries, marks news unavailable, others continue."""
+        """Scenario 3: News Agent exhausts retries, marks news unavailable, others continue."""
         ctx = _make_shared_context("INFY", "Infosys Limited", trend="up")
 
         with patch.object(
@@ -278,7 +278,7 @@ class TestSupervisorMember4Integration(unittest.TestCase):
         self.assertIn("news", task_row.error_message or "")
 
     def test_scenario_4_agent_returns_empty_output_flagged_and_rejected(self):
-        """PDF Scenario 4: Empty output ({} or None) is rejected as incomplete, never marked valid."""
+        """Scenario 4: Empty output ({} or None) is rejected as incomplete, never marked valid."""
         for empty_payload in ({}, None):
             runners = {
                 "fundamental": lambda state, p=empty_payload: p,
@@ -326,7 +326,7 @@ class TestSupervisorMember4Integration(unittest.TestCase):
             self.assertIsNone(agent_rows["fundamental"].output_json)
 
     def test_scenario_5_agent_returns_invalid_structure_rejected(self):
-        """PDF Scenario 5: Invalid structure (NaN / invalid signal / missing fields) is rejected."""
+        """Scenario 5: Invalid structure (NaN / invalid signal / missing fields) is rejected."""
         runners = {
             "fundamental": lambda state: {
                 "ticker": state["ticker"],
@@ -374,7 +374,7 @@ class TestSupervisorMember4Integration(unittest.TestCase):
         self.assertIsNone(agent_rows["technical"].output_json)
 
     def test_scenario_6_agents_have_conflicting_findings_preserved_for_review(self):
-        """PDF Scenario 6: Conflicting real-agent findings are preserved and surfaced in conflicts."""
+        """Scenario 6: Conflicting real-agent findings are preserved and surfaced in conflicts."""
         # Weak/declining fundamentals + bullish 60-day trend + negative news
         ctx = _make_shared_context("INFY", "Infosys Limited", trend="up", weak_fundamentals=True)
 
@@ -394,7 +394,7 @@ class TestSupervisorMember4Integration(unittest.TestCase):
         self.assertEqual(res.report_handoff_payload["conflicting_findings"], res.conflicting_findings)
 
     def test_scenario_7_permanent_unavailable_agent_skips_retries_and_others_continue(self):
-        """PDF Scenario 7: Permanent error does not waste retries; remaining agents still complete."""
+        """Scenario 7: Permanent error does not waste retries; remaining agents still complete."""
         attempts = {"risk": 0}
         ctx = _make_shared_context("INFY", "Infosys Limited", trend="up")
 
