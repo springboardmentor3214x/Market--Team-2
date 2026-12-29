@@ -92,6 +92,6 @@ Measured with `time.perf_counter()` on an in-memory SQLite DB with mocked live f
 ## 4. Known Limitations & Hardening Roadmap
 
 - **Rate limiting (future enhancement):** public read-only `/stocks/*` endpoints and `/login` / `/register` do not yet enforce per-IP rate limits (recommended before scaling beyond demo traffic).
-- **Render free-tier database expiry:** managed free PostgreSQL expires after 30 days and sleeps after inactivity (~30–60 s cold start). Keep a `pg_dump` backup or upgrade/re-provision before the final SME presentation.
+- **Render free-tier hosting limits:** free-tier PostgreSQL expires 30 days after creation (back up with `pg_dump` or upgrade for persistent hosting), and free-tier web services sleep after inactivity (~30–60 s cold start).
 - **Frontend lint warnings:** `oxlint` passes with 0 errors and 7 React hook/effect warnings (`set-state-in-effect` / `exhaustive-deps`) in pre-existing pages (`Watchlist`, `FundamentalAnalysis`, `NewsAnalysis`, `RiskAnalysis`, `ResearchHistory`, `Dashboard`).
 - **Pre-existing external-data constraints:** Peer comparison depends on comparable sector tickers already cached in the database; historical technical indicators describe past market behavior and do not predict future prices.
