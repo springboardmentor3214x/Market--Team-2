@@ -159,7 +159,7 @@ class TestModule10IntegrationAndDeployment(unittest.TestCase):
             ".dockerignore",
             "vercel.json",
             "render.yaml",
-            "DEPLOYMENT.md",
+            "docs/DEPLOYMENT.md",
             ".github/workflows/ci.yml",
         ]
         for rel_path in expected_files:

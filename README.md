@@ -107,6 +107,22 @@ A few quick notes:
 - Don't have a Gemini or OpenAI key? Reports still generate normally using deterministic summaries grounded in the validated agent outputs.
 - Never commit your `.env` file or paste real API keys into code (`.env` is already in `.gitignore`).
 
+## Documentation
+
+All detailed technical and milestone documentation lives in the [`docs/`](docs/) folder:
+
+| Document | Contents |
+| --- | --- |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System diagram, LangGraph workflow, request flow, ER diagram, and frontend routes |
+| [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) | Endpoint reference, authentication, error codes, and `curl` examples |
+| [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker Compose, Render/Vercel setup, and live verification evidence |
+| [EVALUATION.md](docs/EVALUATION.md) | Test results, calculation accuracy, latency, cost, and security audit |
+| [CONTRIBUTIONS.md](docs/CONTRIBUTIONS.md) | Team member contributions traced to commits and pull requests |
+| [MILESTONE_1.md](docs/MILESTONE_1.md) | Modules 1–2: Auth, workspace & market data |
+| [MILESTONE_2.md](docs/MILESTONE_2.md) | Modules 3–6: Analysis agents & validation |
+| [MILESTONE_3.md](docs/MILESTONE_3.md) | Module 7: LangGraph Supervisor orchestration |
+| [MILESTONE_4.md](docs/MILESTONE_4.md) | Modules 8–10: Research reports, dashboard, testing & deployment |
+
 ## Good to know
 
 - Live prices, financials, and news require an internet connection.

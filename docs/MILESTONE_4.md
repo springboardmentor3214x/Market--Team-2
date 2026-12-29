@@ -18,7 +18,7 @@
   - **Containerization & CI:** `Dockerfile.backend`, `Dockerfile.frontend`, `docker-compose.yml`, `nginx.conf`, `.dockerignore`, `render.yaml`, `vercel.json`, `.github/workflows/ci.yml`.
   - **Production hardening:** `postgres://` URL normalization, `pool_pre_ping=True`, `ENVIRONMENT=production` enforcement for `SECRET_KEY`, strict origin-restricted CORS, structured request logging, `/health` & `/health/ready`, and HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
   - **Frontend integration:** removed all hardcoded `localhost:8000` URLs outside `src/services/api.js`.
-  - **Evaluation & docs:** `EVALUATION.md`, `DEPLOYMENT.md`, `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `CONTRIBUTIONS.md`, `MILESTONE_1–4.md`, and `DEMO_GUIDE.md`.
+  - **Evaluation & docs:** `EVALUATION.md`, `DEPLOYMENT.md`, `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `CONTRIBUTIONS.md`, and `MILESTONE_1–4.md`.
 
 ## Live Deployment Evidence
 - **Frontend (Vercel):** https://market-team2-deploy.vercel.app (`200 OK`)
