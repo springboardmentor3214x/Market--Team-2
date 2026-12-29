@@ -19,22 +19,22 @@ A multi-agent stock research app built with FastAPI, LangGraph, SQLAlchemy, and 
 
 ## From stock ticker to saved report
 
-[Download the 30-second walkthrough (MP4)](docs/media/market-research-demo.mp4?raw=true) · [Try the live app](https://market-team2-deploy.vercel.app)
+[Download the 30-second walkthrough (MP4)](docs/market-research-demo.mp4?raw=true) · [Try the live app](https://market-team2-deploy.vercel.app)
 
 Open **Full Market Research**, enter **INFY**, select **NSE (India)** and **6 Months**, then run all four agents. Choose **Open Full Report** to compare the results. In this example the fundamentals were strong while the technical signal was bearish. New runs may differ.
 
-![INFY report with fundamental, technical, sentiment and risk findings and PDF and Markdown exports](docs/media/report.jpg)
+![INFY report with fundamental, technical, sentiment and risk findings and PDF and Markdown exports](docs/report.jpg)
 
 <details>
 <summary>View technical charts and the saved research dashboard</summary>
 
 ### Technical analysis
 
-![INFY closing prices, moving averages, RSI, MACD and trading volume](docs/media/charts.jpg)
+![INFY closing prices, moving averages, RSI, MACD and trading volume](docs/charts.jpg)
 
 ### Research dashboard
 
-![Dashboard showing a completed INFY task and one saved report](docs/media/dashboard.jpg)
+![Dashboard showing a completed INFY task and one saved report](docs/dashboard.jpg)
 
 </details>
 
