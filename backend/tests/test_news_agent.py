@@ -1,4 +1,5 @@
 
+import datetime as dt
 import sys
 import types
 import unittest
@@ -84,7 +85,7 @@ class TestNewsAgentModule5(unittest.TestCase):
         )
         self.assertEqual(neu_label, "neutral")
 
-    def test_deduplication_and_corporate_events(self):
+    def test_deduplication_and_corporate_events(self) -> None:
         request = NewsAnalysisRequest(
             ticker="INFY",
             company_name="Infosys Limited",
@@ -123,6 +124,7 @@ class TestNewsAgentModule5(unittest.TestCase):
         self.assertIn("Quarterly Financial Results", categories)
 
     def test_conflicting_reports_and_uncertainty(self):
+        recent = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=2)).isoformat()
         request = NewsAnalysisRequest(
             ticker="INFY",
             company_name="Infosys Limited",
@@ -130,19 +132,19 @@ class TestNewsAgentModule5(unittest.TestCase):
                 NewsArticle(
                     headline="Infosys wins major cloud transformation deal, stock rallies",
                     source="Mint",
-                    published_at="2026-11-26",
+                    published_at=recent,
                     url="https://livemint.com/infy-deal",
                 ),
                 NewsArticle(
                     headline="Infosys faces margin slump and client lawsuit over contract delay",
                     source="Bloomberg",
-                    published_at="2026-11-26",
+                    published_at=recent,
                     url="https://bloomberg.com/infy-lawsuit",
                 ),
                 NewsArticle(
                     headline="Rumors suggest Infosys may consider acquisition of EU consultancy",
                     source="Market Blog",
-                    published_at="2026-11-26",
+                    published_at=recent,
                     url="https://example.com/rumor",
                 ),
             ],
@@ -174,10 +176,11 @@ class TestNewsAgentModule5(unittest.TestCase):
 
     @unittest.skipUnless(HAS_SQLALCHEMY, "sqlalchemy not installed in current Python environment")
     def test_api_endpoints_post_and_get(self):
-        route_paths = {route.path for route in app.routes}
+        route_paths = set(app.openapi()["paths"].keys())
         self.assertIn("/analysis/news", route_paths)
         self.assertIn("/analysis/news/{ticker}", route_paths)
 
+        recent = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=2)).isoformat()
         post_req = NewsAnalysisRequest(
             ticker="INFY",
             company_name="Infosys Limited",
@@ -185,7 +188,7 @@ class TestNewsAgentModule5(unittest.TestCase):
                 NewsArticle(
                     headline="Infosys expands generative AI platform with global partner",
                     source="Business Standard",
-                    published_at="2026-11-25",
+                    published_at=recent,
                     url="https://business-standard.com/infy-ai",
                 )
             ],
@@ -200,7 +203,7 @@ class TestNewsAgentModule5(unittest.TestCase):
             NewsArticle(
                 headline="Infosys reports strong Q3 earnings and raises guidance",
                 source="Reuters",
-                published_at="2026-11-26",
+                published_at=recent,
                 url="https://reuters.com/infy-q3",
             )
         ]
@@ -219,3 +222,6 @@ class TestNewsAgentModule5(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
