@@ -1,3 +1,6 @@
+
+
+
 # Market Research AI
 
 ## 🌐 Live Deployment
@@ -18,6 +21,11 @@
 A multi-agent stock research app built with FastAPI, LangGraph, SQLAlchemy, and React (Vite). You can look up Indian (NSE/BSE) and US stocks, run fundamental, technical, news/sentiment, and risk analyses individually or all at once through a Supervisor workflow, and export the final research report as a PDF (with charts) or Markdown.
 
 ## From stock ticker to saved report
+
+
+
+https://github.com/user-attachments/assets/5dfb3e77-b6a9-4d45-9cff-c6e90df26f69
+
 
 [Download the 30-second walkthrough (MP4)](docs/market-research-demo.mp4?raw=true) · [Try the live app](https://market-team2-deploy.vercel.app)
 
