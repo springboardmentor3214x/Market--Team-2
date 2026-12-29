@@ -90,6 +90,10 @@ async def log_requests(request: Request, call_next):
     start = time.perf_counter()
     try:
         response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         duration_ms = round((time.perf_counter() - start) * 1000, 1)
         logger.info("%s %s -> %s (%sms)", request.method, request.url.path, response.status_code, duration_ms)
         return response
@@ -153,8 +157,11 @@ def root():
             "Module 3: Fundamental & Risk Analysis Agents",
             "Module 4: Technical Analysis Agent",
             "Module 5: News and Sentiment Analysis Agent",
+            "Module 6: Data & Agent Output Validation",
             "Module 7: Supervisor Agent & LangGraph Orchestration",
             "Module 8: AI-Powered Research Report Generation",
+            "Module 9: Research Dashboard & History",
+            "Module 10: Testing, Integration & Deployment",
         ],
         "docs_url": "/docs"
     }

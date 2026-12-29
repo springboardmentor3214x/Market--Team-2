@@ -64,7 +64,7 @@ Measured with `time.perf_counter()` on an in-memory SQLite DB with mocked live f
 *Note:* When calling live Yahoo Finance / Alpha Vantage / RSS feeds over the internet, total wall-clock latency is dominated by external API response times (typically several seconds, bounded by 7–15 s request timeouts and 15-minute DB price caching).
 
 ### 2.5 Operational Cost
-- **Default configuration (`yfinance` + RSS + deterministic synthesis):** **\$0.00 per research report** (no paid API keys required).
+- **Default configuration (`yfinance` + RSS + deterministic synthesis):** **$0.00 per research report** (no paid API keys required).
 - **Optional Alpha Vantage key:** free tier available for US stocks (automatic `yfinance` fallback if rate-limited or missing).
 - **Optional LLM narrative polishing (`GEMINI_API_KEY` or `OPENAI_API_KEY`):** disabled when unset; when enabled, sends a compact validated JSON summary (excluding the full OHLCV price array) and falls back to deterministic prose if any ungrounded number is detected.
 
@@ -75,8 +75,23 @@ Measured with `time.perf_counter()` on an in-memory SQLite DB with mocked live f
 
 ---
 
-## 3. Known Limitations & Remaining Deployment Step
+## 3. Security Testing Summary
 
-- **Live cloud hosting:** Docker, Render (`render.yaml`), Vercel (`vercel.json`), Nginx (`nginx.conf`), and GitHub Actions CI (`.github/workflows/ci.yml`) are configured and tested, but public HTTPS hosting still needs to be provisioned in your Render/Vercel accounts (see [DEPLOYMENT.md](DEPLOYMENT.md)).
+| Control | Verification Method | Result |
+| --- | --- | --- |
+| Secret hygiene | Regex scan across `backend/` & `src/` | Pass — 0 hardcoded secrets in production code (only 2 negative-assertion strings inside `test_supervisor_agent.py`) |
+| Dangerous code patterns | Scan for `eval`, `exec`, `subprocess`, `pickle`, `yaml.load`, `dangerouslySetInnerHTML`, raw SQL f-strings, wildcard CORS | Pass — 0 hits |
+| Password & JWT security | Code review + unit tests (`test_supervisor_agent.py`, `test_phase_b_fixes.py`) | Pass — `bcrypt` (12 rounds), HS256 JWT (`sub`, `exp`, `iat`), `ENVIRONMENT=production` fails fast if `SECRET_KEY` missing |
+| Cross-user isolation (`403`) | `TestClient` E2E tests (`test_module8_reports.py`, `test_module10_integration_deployment.py`, `test_supervisor_integration.py`) | Pass — User B blocked with `403` on User A's tasks, reports, and downloads; empty isolated lists on `/watchlist`, `/reports`, `/research-history` |
+| Live CORS & auth probes | Direct HTTPS requests against Render backend (`2026-12-29`) | Pass — allows Vercel origin (`200`), blocks untrusted origin (`400`), returns `401` on unauthenticated `/reports`, `/watchlist`, `/supervisor/tasks` |
+| HTTP security headers | `TestClient` response check (`backend/main.py` middleware) | Pass — `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` |
+| Export & citation safety | Special-character & `javascript:` URL test (`test_module8_reports.py`) | Pass — ReportLab XML escaping, Markdown pipe escaping, `http`/`https`-only URL allow-list, official news domain check |
+
+---
+
+## 4. Known Limitations & Hardening Roadmap
+
+- **Rate limiting (future enhancement):** public read-only `/stocks/*` endpoints and `/login` / `/register` do not yet enforce per-IP rate limits (recommended before scaling beyond demo traffic).
+- **Render free-tier database expiry:** managed free PostgreSQL expires after 30 days and sleeps after inactivity (~30–60 s cold start). Keep a `pg_dump` backup or upgrade/re-provision before the final SME presentation.
 - **Frontend lint warnings:** `oxlint` passes with 0 errors and 7 React hook/effect warnings (`set-state-in-effect` / `exhaustive-deps`) in pre-existing pages (`Watchlist`, `FundamentalAnalysis`, `NewsAnalysis`, `RiskAnalysis`, `ResearchHistory`, `Dashboard`).
 - **Pre-existing external-data constraints:** Peer comparison depends on comparable sector tickers already cached in the database; historical technical indicators describe past market behavior and do not predict future prices.

@@ -57,6 +57,21 @@ class TestModule10IntegrationAndDeployment(unittest.TestCase):
             health_data = health_resp.json()
             self.assertEqual(health_data["status"], "ok")
             self.assertIn(health_data["database"], {"connected", "unavailable"})
+            # Security response headers present
+            self.assertEqual(health_resp.headers.get("x-content-type-options"), "nosniff")
+            self.assertEqual(health_resp.headers.get("x-frame-options"), "DENY")
+            self.assertEqual(
+                health_resp.headers.get("referrer-policy"),
+                "strict-origin-when-cross-origin",
+            )
+            self.assertIn("camera=()", health_resp.headers.get("permissions-policy", ""))
+
+            root_resp = client.get("/")
+            self.assertEqual(root_resp.status_code, 200)
+            modules = root_resp.json().get("modules", [])
+            self.assertTrue(any("Module 6" in m for m in modules))
+            self.assertTrue(any("Module 9" in m for m in modules))
+            self.assertTrue(any("Module 10" in m for m in modules))
 
             with patch("backend.main._check_database_ready", return_value=True):
                 ready_ok = client.get("/health/ready")
