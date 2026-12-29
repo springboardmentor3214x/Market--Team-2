@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Bar,
+  BarChart,
   CartesianGrid,
   Cell,
   ComposedChart,
@@ -321,6 +322,7 @@ function ResearchReports() {
       date: String(row.date || "").slice(5, 10) || String(row.date || ""),
       fullDate: String(row.date || "").slice(0, 10),
       close: row.close ?? null,
+      volume: row.volume ?? null,
       SMA_20: row.SMA_20 ?? null,
       SMA_50: row.SMA_50 ?? null,
       EMA_12: row.EMA_12 ?? null,
@@ -808,6 +810,35 @@ function ResearchReports() {
                             </ResponsiveContainer>
                           </div>
                         </div>
+
+                        {techChartData.some((row) => row.volume !== null && Number(row.volume) > 0) && (
+                          <div className="reports-chart-box">
+                            <h4>Trading Volume</h4>
+                            <ResponsiveContainer width="100%" height={190}>
+                              <BarChart data={techChartData}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                                <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                                <YAxis
+                                  tick={{ fontSize: 11 }}
+                                  tickFormatter={(v) =>
+                                    v >= 1e6
+                                      ? `${(v / 1e6).toFixed(1)}M`
+                                      : v >= 1e3
+                                      ? `${(v / 1e3).toFixed(0)}K`
+                                      : String(v)
+                                  }
+                                />
+                                <Tooltip
+                                  formatter={(value) => [
+                                    Number(value).toLocaleString("en-IN"),
+                                    "Volume",
+                                  ]}
+                                />
+                                <Bar dataKey="volume" name="Volume" fill="#0d9488" fillOpacity={0.65} />
+                              </BarChart>
+                            </ResponsiveContainer>
+                          </div>
+                        )}
                       </div>
                     )}
                     <p className="reports-caveat">{tech.caveat}</p>

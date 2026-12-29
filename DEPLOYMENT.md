@@ -54,7 +54,7 @@ This guide covers containerized deployment with **Docker Compose**, cloud deploy
 1. Import the GitHub repository in Vercel (framework preset: **Vite**).
 2. Set environment variable:
    - `VITE_API_URL=https://your-backend-service.onrender.com`
-3. `vercel.json` rewrites client routes (`/dashboard`, `/supervisor-research`, `/research-reports`, etc.) to `/index.html`.
+3. `vercel.json` rewrites client routes (`/dashboard`, `/supervisor-research`, `/reports`, etc.) to `/index.html`.
 4. Vercel and Render automatically terminate TLS/HTTPS on deployed domains.
 
 ---

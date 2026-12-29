@@ -44,6 +44,7 @@ function ResearchHistory() {
 
       const formattedTasks = supervisorTasks.map((task) => ({
         id: `task-${task.task_id}`,
+        task_id: task.task_id,
         company_name: task.ticker_symbol || "Unknown Company",
         stock_symbol: task.ticker_symbol || "",
         created_at: task.created_at,
@@ -337,6 +338,26 @@ function ResearchHistory() {
                       <span>RESEARCH DATE</span>
                       <p>{formatDate(item.created_at)}</p>
                     </div>
+
+                    {item.source === "supervisor" &&
+                      item.task_id &&
+                      ["COMPLETED", "PARTIAL"].includes(
+                        String(item.status || "").toUpperCase()
+                      ) && (
+                        <button
+                          type="button"
+                          className="history-open-report"
+                          onClick={() =>
+                            navigate(
+                              `/reports?task_id=${encodeURIComponent(
+                                item.task_id
+                              )}`
+                            )
+                          }
+                        >
+                          Open Report <ArrowRight size={14} />
+                        </button>
+                      )}
                   </article>
                 );
               })}

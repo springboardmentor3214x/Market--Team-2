@@ -342,6 +342,33 @@ def render_technical_chart_buffers(
         except Exception as exc:
             logger.warning("Failed to render MACD chart for %s: %s", ticker, exc)
 
+    # Chart 4: Trading Volume
+    vol_vals = _vals("volume")
+    if sum(1 for v in vol_vals if v is not None and v > 0) >= 2:
+        try:
+            fig = Figure(figsize=(7.2, 1.75), dpi=150)
+            fig.patch.set_facecolor("white")
+            ax = fig.add_subplot(111)
+            ax.set_facecolor("#fafbfd")
+            bar_x = [i for i, v in enumerate(vol_vals) if v is not None]
+            bar_y = [float(v) for v in vol_vals if v is not None]
+            ax.bar(bar_x, bar_y, color="#0d9488", alpha=0.65, width=0.72, label="Volume")
+            ax.set_title(f"{ticker} — Historical Trading Volume", fontsize=9, fontweight="bold", color="#101c35", pad=6)
+            ax.set_ylabel("Shares", fontsize=8, color="#334155")
+            ax.ticklabel_format(style="plain", axis="y")
+            ax.set_xticks(tick_pos)
+            ax.set_xticklabels(tick_labels, fontsize=7, color="#475569")
+            ax.tick_params(axis="y", labelsize=7, colors="#475569")
+            ax.grid(True, linestyle=":", linewidth=0.5, color="#cbd5e1", axis="y")
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+            ax.spines["left"].set_color("#cbd5e1")
+            ax.spines["bottom"].set_color("#cbd5e1")
+            fig.tight_layout(pad=0.9)
+            buffers["volume"] = _fig_to_png_buffer(fig)
+        except Exception as exc:
+            logger.warning("Failed to render Volume chart for %s: %s", ticker, exc)
+
     return buffers
 
 
@@ -745,7 +772,7 @@ def export_report_to_pdf(doc: ResearchReportDocument) -> bytes:
         if chart_bufs:
             story.append(Spacer(1, 6))
             story.append(Paragraph("Price &amp; Indicator Charts", styles["sub_h"]))
-            for key, aspect in (("price_ma", 2.75 / 7.2), ("rsi", 1.9 / 7.2), ("macd", 2.0 / 7.2)):
+            for key, aspect in (("price_ma", 2.75 / 7.2), ("rsi", 1.9 / 7.2), ("macd", 2.0 / 7.2), ("volume", 1.75 / 7.2)):
                 if key in chart_bufs:
                     img_w = CONTENT_WIDTH
                     img_h = img_w * aspect
@@ -1124,19 +1151,22 @@ def export_report_to_markdown(doc: ResearchReportDocument) -> str:
         if recent:
             lines.append("### Recent Price & Indicator Snapshot (Last 10 Trading Days)")
             lines.append("")
-            lines.append("| Date | Close | SMA(20) | EMA(12) | RSI(14) | MACD |")
-            lines.append("| --- | ---: | ---: | ---: | ---: | ---: |")
+            lines.append("| Date | Close | Volume | SMA(20) | EMA(12) | RSI(14) | MACD |")
+            lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
             for row in recent:
+                vol_num = _safe_float(row.get("volume"))
+                vol_txt = f"{vol_num:,.0f}" if vol_num is not None else "N/A"
                 lines.append(
                     f"| {_md_cell(str(row.get('date') or '')[:10])} "
                     f"| {_fmt_num(_safe_float(row.get('close')))} "
+                    f"| {vol_txt} "
                     f"| {_fmt_num(_safe_float(row.get('SMA_20')))} "
                     f"| {_fmt_num(_safe_float(row.get('EMA_12')))} "
                     f"| {_fmt_num(_safe_float(row.get('RSI_14')))} "
                     f"| {_fmt_num(_safe_float(row.get('MACD')), 4)} |"
                 )
             lines.append("")
-            lines.append("_Note: Visual Price, SMA/EMA, RSI, and MACD charts are available in the interactive web report and downloadable PDF._")
+            lines.append("_Note: Visual Price, SMA/EMA, RSI, MACD, and Trading Volume charts are available in the interactive web report and downloadable PDF._")
             lines.append("")
 
         lines.append(f"> **Important:** {tech.caveat}")

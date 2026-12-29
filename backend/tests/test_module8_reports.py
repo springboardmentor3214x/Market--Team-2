@@ -152,6 +152,7 @@ class TestModule8ResearchReports(unittest.TestCase):
         self.assertIn("price_ma", charts)
         self.assertIn("rsi", charts)
         self.assertIn("macd", charts)
+        self.assertIn("volume", charts)
         for buf in charts.values():
             self.assertTrue(buf.getvalue().startswith(b"\x89PNG"))
 
