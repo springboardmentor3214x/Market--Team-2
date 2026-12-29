@@ -1,6 +1,8 @@
 
+import logging
 import sys
 import os
+import time
 
 # Ensure project root is in sys.path regardless of execution directory
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -11,8 +13,10 @@ for p in [parent_dir, current_dir]:
         sys.path.insert(0, p)
 
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from backend.app.core.config import settings
 from backend.app.db.session import engine, Base
@@ -48,6 +52,13 @@ from backend.app.routers.reports import (
 )
 
 
+# Configure structured operational logging
+logging.basicConfig(
+    level=getattr(logging, settings.LOG_LEVEL, logging.INFO),
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("market_research.api")
+
 # Create database tables if they do not exist
 Base.metadata.create_all(bind=engine)
 
@@ -67,10 +78,25 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+        duration_ms = round((time.perf_counter() - start) * 1000, 1)
+        logger.info("%s %s -> %s (%sms)", request.method, request.url.path, response.status_code, duration_ms)
+        return response
+    except Exception:
+        duration_ms = round((time.perf_counter() - start) * 1000, 1)
+        logger.exception("Unhandled error on %s %s (%sms)", request.method, request.url.path, duration_ms)
+        raise
 
 
 # --------------------------------------------------
@@ -134,8 +160,35 @@ def root():
     }
 
 
+def _check_database_ready() -> bool:
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        logger.exception("Database readiness probe failed.")
+        return False
+
+
 @app.get("/health", tags=["Health"])
 def health():
+    db_ok = _check_database_ready()
     return {
-        "status": "ok"
+        "status": "ok",
+        "database": "connected" if db_ok else "unavailable",
+        "environment": settings.ENVIRONMENT,
+    }
+
+
+@app.get("/health/ready", tags=["Health"])
+def health_ready():
+    if not _check_database_ready():
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "unavailable", "database": "unavailable"},
+        )
+    return {
+        "status": "ready",
+        "database": "connected",
+        "environment": settings.ENVIRONMENT,
     }

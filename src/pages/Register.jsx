@@ -1,6 +1,6 @@
 
 import { useState } from "react";
-import axios from "axios";
+import api from "../services/api";
 import { Link, useNavigate } from "react-router-dom";
 import "./Register.css";
 
@@ -43,7 +43,7 @@ function Register() {
     try {
       setLoading(true);
 
-      await axios.post("http://localhost:8000/register", {
+      await api.post("/register", {
         email,
         password,
       });

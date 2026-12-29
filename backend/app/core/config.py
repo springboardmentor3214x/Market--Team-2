@@ -35,10 +35,19 @@ def _load_cors_origins() -> List[str]:
     ]
 
 
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize cloud provider postgres:// URLs for SQLAlchemy 2.0 compatibility."""
+    cleaned = (raw_url or "").strip()
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg2://" + cleaned[len("postgres://") :]
+    return cleaned
+
+
 class Settings:
     PROJECT_NAME: str = "Market Research AI"
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
+    LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").strip().upper()
 
     # JWT Settings
     SECRET_KEY: str = _load_secret_key()
@@ -46,9 +55,11 @@ class Settings:
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))
 
     # Database Settings
-    DATABASE_URL: str = os.getenv(
-        "DATABASE_URL",
-        "sqlite:///./stock_research_db.sqlite",
+    DATABASE_URL: str = normalize_database_url(
+        os.getenv(
+            "DATABASE_URL",
+            "sqlite:///./stock_research_db.sqlite",
+        )
     )
 
     # Market Data API Keys (loaded from environment; never hardcoded)
@@ -62,6 +73,7 @@ class Settings:
 
     # Authorized Frontend CORS Origins (no wildcard "*")
     CORS_ORIGINS: List[str] = _load_cors_origins()
+    CORS_ORIGIN_REGEX: str = os.getenv("CORS_ORIGIN_REGEX", "").strip()
 
 
 settings = Settings()
