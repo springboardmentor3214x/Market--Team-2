@@ -1,6 +1,6 @@
 # Team Contributions
 
-Individual contributions across **Market Research AI** (`springboardmentor3214x/Market--Team-2`), traced directly to commits and pull requests on `main` (as of `4278dcd`, `2026-12-29`).
+Individual contributions across **Market Research AI** (`springboardmentor3214x/Market--Team-2`), with supporting commits and pull requests. The counts below cover the history of [`main` at `4d41cb3`](https://github.com/springboardmentor3214x/Market--Team-2/commits/4d41cb34034fe9937c7d58b78a5ece92178a014c) on 29 December 2026.
 
 ---
 
@@ -8,12 +8,24 @@ Individual contributions across **Market Research AI** (`springboardmentor3214x/
 
 | Team Member | Git Author Alias(es) | Commits on `main` | Primary Focus |
 | --- | --- | ---: | --- |
-| **Prem Prakash Pandey** | `Prem Prakash Pandey` | 29 | FastAPI backend, Module 1–2 APIs, News & Sentiment Agent, LangGraph Supervisor, validation/retry/shared-context hardening, Module 8 Reports (PDF/MD + UI), technical `yfinance` fallback, integration merges, docs & live deployment verification |
+| **Prem Prakash Pandey** | `Prem Prakash Pandey` | 39 | FastAPI backend, Module 1–2 APIs, News & Sentiment Agent, LangGraph Supervisor, validation/retry/shared-context hardening, Module 8 Reports (PDF/MD + UI), technical `yfinance` fallback, integration merges, docs & live deployment verification |
 | **Nisheeth Chandra** | `Nisheeth Chandra` | 8 | PostgreSQL/SQLAlchemy schemas & CRUD (Modules 1–3), Module 2 OHLCV validator & `yfinance` collector, Module 7 DB persistence & Member 4 integration tests, Module 10 Docker/Render/Vercel/CI deployment & E2E tests |
 | **S M Mohan Kumar** | `S M Mohan Kumar` / `smmohan07` | 6 | Module 3 Fundamental & Risk agents/APIs & automated tests, Module 7 agent output validation, Module 9 Dashboard & Research History (`/supervisor/tasks` + React UI), PR #2, #3, #7 merges |
 | **Mahveen Zaakia** | `mahveenzaakia` | 6 | React frontend setup & redesign (Modules 1–2 & all pages), Module 7 supervisor orchestration & UI base, Module 5/10 news categorization (`Dividend Announcements`) & OpenAPI route test fixes |
 
 ---
+
+**Count method.** The 59 commits reachable from this snapshot include 14 merges. Each commit counts once under its author. The counts exclude unmerged branch work and the separate Vercel deployment copy. Some links below document work on feature branches. Commit volume alone does not measure effort.
+
+Before evaluation, refresh the snapshot from the team repository and group aliases by contributor.
+
+```sh
+git fetch origin main
+git rev-parse --short origin/main
+git shortlog -sn origin/main
+git rev-list --count origin/main
+git rev-list --count --merges origin/main
+```
 
 ## Detailed Breakdown by Contributor
 

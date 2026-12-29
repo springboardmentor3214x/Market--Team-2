@@ -8,7 +8,7 @@
 
 ### Deployment Stack
 
-- **Frontend:** Vercel
+- **Frontend:** Vercel builds from a [separate private deployment copy](docs/DEPLOYMENT.md#how-the-team-publishes-the-demo). Frontend changes here require a manual sync.
 - **Backend:** Render
 - **Database:** PostgreSQL
 - **Security:** HTTPS, JWT Authentication and CORS
@@ -16,6 +16,27 @@
 > Note: The backend may take up to a minute to respond after inactivity due to free-tier hosting.
 
 A multi-agent stock research app built with FastAPI, LangGraph, SQLAlchemy, and React (Vite). You can look up Indian (NSE/BSE) and US stocks, run fundamental, technical, news/sentiment, and risk analyses individually or all at once through a Supervisor workflow, and export the final research report as a PDF (with charts) or Markdown.
+
+## From stock ticker to saved report
+
+[Download the 30-second walkthrough (MP4)](docs/market-research-demo.mp4?raw=true) · [Try the live app](https://market-team2-deploy.vercel.app)
+
+Open **Full Market Research**, enter **INFY**, select **NSE (India)** and **6 Months**, then run all four agents. Choose **Open Full Report** to compare the results. In this example the fundamentals were strong while the technical signal was bearish. New runs may differ.
+
+![INFY report with fundamental, technical, sentiment and risk findings and PDF and Markdown exports](docs/report.jpg)
+
+<details>
+<summary>View technical charts and the saved research dashboard</summary>
+
+### Technical analysis
+
+![INFY closing prices, moving averages, RSI, MACD and trading volume](docs/charts.jpg)
+
+### Research dashboard
+
+![Dashboard showing a completed INFY task and one saved report](docs/dashboard.jpg)
+
+</details>
 
 ## What's inside
 

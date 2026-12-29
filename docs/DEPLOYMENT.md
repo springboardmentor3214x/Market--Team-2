@@ -42,6 +42,17 @@ This guide covers containerized deployment with **Docker Compose**, cloud deploy
 
 ## 3. Option B — Cloud Deployment (Render + Vercel)
 
+### How the team publishes the demo
+
+| Component | Source | Release check |
+| --- | --- | --- |
+| React on Vercel | Private deployment copy `p3rem/market-team2-deploy`, branch `main` | Check the production deployment and open the app over HTTPS. |
+| FastAPI on Render | This team repository, branch `main`, via `render.yaml` | Verify [database readiness](https://market-research-backend-2a07.onrender.com/health/ready). |
+
+A merge here does **not** update the private frontend copy. The deployment maintainer should sync the reviewed frontend changes, including dependency lockfiles and build configuration, to the private repository. Record the source commit and the resulting Vercel deployment together. Keep credentials and local environment files out of both repositories.
+
+Before a demo, confirm that the production build uses `VITE_API_URL=https://market-research-backend-2a07.onrender.com` and Render allows `CORS_ORIGINS=https://market-team2-deploy.vercel.app`. Redeploy after changing build variables. Sign in, run **INFY / NSE / 6 Months**, open the report and refresh the dashboard to check persistence.
+
 ### Backend + PostgreSQL on Render (`render.yaml`)
 1. Connect the GitHub repository in Render as a **Blueprint** (uses `render.yaml`).
 2. Render provisions:
